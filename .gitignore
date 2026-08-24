@@ -1,0 +1,71 @@
+# Downloaded/generated benchmark data and experiment artifacts
+/dataset/raw/
+/dataset/processed/
+/outputs/
+/mlruns/
+/configs/local.toml
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Virtual environments
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+env/
+ENV/
+.conda/
+*.conda
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+*.egg
+MANIFEST
+pip-wheel-metadata/
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+.pytest_cache/
+nosetests.xml
+coverage.xml
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# Pyre, mypy, pytype
+.pyre/
+.mypy_cache/
+.pytype/
+
+# Settings
+*.code-workspace
+.vscode/
+
+# Local data
+*.sqlite3
+*.db
+*.log
+
+# MacOS / Linux / Windows
+.DS_Store
+Thumbs.db
+.idea/

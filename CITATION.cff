@@ -1,0 +1,53 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata below."
+title: "From Prompting to Acting: Taxonomy Induction with Tool-Grounded LLM Agents and Runtime-Adaptive Policies"
+abstract: >-
+  Taxonomies are a central knowledge representation in knowledge-based systems,
+  supporting semantic search, recommendation, product catalog organization, and
+  retrieval-augmented generation. Recent work uses Large Language Models (LLMs)
+  to induce taxonomies from text or entity sets, but iterative free-form
+  generation remains vulnerable to hallucinated entities, invalid hierarchical
+  relations, and inconsistent organizational principles, which undermine
+  structural quality and reproducibility. We propose a new method named TIGA
+  (Taxonomy Induction with Tool-Grounded Agents), a knowledge-engineering
+  architecture that formulates taxonomy induction as an iterative decision
+  process over an explicit state and constrained action space. The architecture
+  combines executable taxonomy-editing tools, a short-term interaction memory
+  that records tool calls, rationales, and outcomes, and a runtime-adaptive
+  organizational policy that the agent revises during inference; an optional
+  global reviewer further checks the final taxonomy against policy and candidate
+  coverage. Across four benchmark taxonomies and two LLM backbones, TIGA
+  improves structural quality over prompting-based baselines on most evaluated
+  dataset–backbone configurations, with the largest gains in recall and F1,
+  while incurring higher inference cost due to fine-grained tool interaction.
+  An ablation study quantifies the contribution of policy adaptation,
+  interaction memory, and global review to taxonomy quality. From a
+  knowledge-based systems perspective, our results characterize tool grounding
+  and runtime policy adaptation as a quality–cost trade-off for reliable
+  LLM-based taxonomy induction in structured knowledge systems.
+type: software
+authors:
+  - family-names: "Limniatis"
+    given-names: "Jonas"
+    email: "jonas.limniatis@lht.dlh.de"
+    affiliation: "Lufthansa Technik, Hamburg 22335, Germany"
+  - family-names: "Schaarmann"
+    given-names: "Bennet"
+    email: "bennet.schaarmann@lht.dlh.de"
+    affiliation: "Lufthansa Technik, Hamburg 22335, Germany"
+  - family-names: "Reuber"
+    given-names: "Georg"
+    email: "georg.reuber@lhind.dlh.de"
+    affiliation: "Lufthansa Industry Solutions, Norderstedt 22848, Germany"
+  - family-names: "Stahlbock"
+    given-names: "Robert"
+    email: "robert.stahlbock@uni-hamburg.de"
+    orcid: "https://orcid.org/0000-0002-0393-4904"
+    affiliation: "University of Hamburg Business School, Hamburg 20145, Germany; Nordakademie, Elmshorn 25337, Germany; FOM University of Applied Sciences, Essen 45141, Germany"
+repository-code: "https://github.com/matalino12/TIGA"
+license: MIT
+version: 0.1.0
+keywords:
+  - taxonomy induction
+  - agentic LLM systems
+  - runtime-adaptive policies

@@ -1,0 +1,58 @@
+schema_version = 1
+
+[data]
+root_dir = "../dataset"
+datasets = ["wordnet", "dblp", "semeval2016-17", "google-product-mini"]
+download_timeout_seconds = 60.0
+
+[data.semeval]
+source_dir = "raw/TExEval-2_testdata_1.2/gs_taxo/EN"
+min_entities = 75
+max_entities = 150
+fallback_min_entities = 30
+disjoint = true
+
+[data.google_product]
+source_file = "raw/google-product-taxonomy/taxonomy-with-ids.en-US.txt"
+version = "2015-02-19"
+roots = [
+  "Plumbing",
+  "Health Care",
+  "Clothing",
+  "Tool Accessories",
+  "Audio",
+  "Pet Supplies",
+  "Toys",
+  "Household Supplies",
+  "Hardware Accessories",
+  "Clothing Accessories",
+]
+
+[[models]]
+name = "gemma4-31b-ollama-cloud"
+provider = "ollama_cloud"
+model = "gemma4:31b-cloud"
+base_url = "https://ollama.com"
+api_key_env = "OLLAMA_API_KEY"
+temperature = 0.0
+timeout_seconds = 180.0
+max_retries = 3
+native_structured_output = false
+parallel_tool_calls = false
+
+[matrix]
+prompt_variants = ["no_policy"]
+reviewer_enabled = [false]
+repetitions = 5
+
+[agent]
+last_n_messages = 5
+max_reviewer_rounds = 3
+
+[output]
+root_dir = "../outputs"
+
+[tracking]
+backend = "none"
+experiment_name = "tiga-reproduction"
+log_traces = false

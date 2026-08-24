@@ -1,0 +1,45 @@
+[project]
+name = "tiga"
+version = "0.1.0"
+description = "Taxonomy induction with tool-grounded LLM-based agents"
+readme = "readme.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Jonas Limniatis", email = "jonas.limniatis@lht.dlh.de" },
+    { name = "Bennet Schaarmann", email = "bennet.schaarmann@lht.dlh.de" },
+    { name = "Georg Reuber", email = "georg.reuber@lhind.dlh.de" },
+    { name = "Robert Stahlbock", email = "robert.stahlbock@uni-hamburg.de" },
+]
+keywords = [
+    "taxonomy induction",
+    "agentic LLM systems",
+    "runtime-adaptive policies",
+]
+requires-python = ">=3.11"
+dependencies = [
+    "langchain>=1.3.0,<1.3.15",
+    "langchain-core>=1.2.2,<2",
+    "langchain-ollama>=1.0.1,<2",
+    "langchain-openai>=1.1.7,<2",
+    "langgraph>=1.0.6,<2",
+    "pydantic>=2.12.0,<3",
+    "python-dotenv>=1.2.1,<2",
+]
+
+[project.optional-dependencies]
+tracking = ["mlflow>=3.10.0,<4"]
+
+[project.scripts]
+tiga = "tiga.cli:main"
+
+[project.urls]
+Repository = "https://github.com/matalino12/TIGA"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["tiga*"]

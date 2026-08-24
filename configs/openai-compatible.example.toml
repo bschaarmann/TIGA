@@ -1,0 +1,34 @@
+schema_version = 1
+
+[data]
+root_dir = "../dataset"
+datasets = ["wordnet", "dblp", "semeval2016-17", "google-product-mini"]
+
+[[models]]
+name = "openai-compatible-model"
+provider = "openai_compatible"
+model = "replace-with-model-id"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+temperature = 0.0
+timeout_seconds = 180.0
+max_retries = 3
+native_structured_output = false
+parallel_tool_calls = false
+
+[matrix]
+prompt_variants = ["no_policy"]
+reviewer_enabled = [false]
+repetitions = 5
+
+[agent]
+last_n_messages = 5
+max_reviewer_rounds = 3
+
+[output]
+root_dir = "../outputs"
+
+[tracking]
+backend = "none"
+experiment_name = "tiga-openai-compatible"
+log_traces = false

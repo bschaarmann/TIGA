@@ -1,0 +1,14 @@
+include LICENSE
+include CITATION.cff
+include .env.example
+include readme.md
+include uv.lock
+recursive-include configs *.toml
+include dataset/README.md
+recursive-include tests *.py
+recursive-include tests/fixtures *
+
+prune dataset/raw
+prune dataset/processed
+prune outputs
+prune mlruns

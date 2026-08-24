@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlparse
+
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt, field_validator, model_validator
+
+BenchmarkName = Literal[
+    "wordnet",
+    "dblp",
+    "semeval2016-17",
+    "google-product-mini",
+]
+PromptVariant = Literal["baseline", "no_few_shot", "no_tool_history", "no_policy"]
+ProviderName = Literal["openai_compatible", "ollama_cloud"]
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SemEvalConfig(StrictModel):
+    source_dir: Path = Path("raw/TExEval-2_testdata_1.2/gs_taxo/EN")
+    min_entities: PositiveInt = 75
+    max_entities: PositiveInt = 150
+    fallback_min_entities: PositiveInt = 30
+    disjoint: bool = True
+
+    @model_validator(mode="after")
+    def validate_entity_bands(self) -> SemEvalConfig:
+        if self.min_entities > self.max_entities:
+            raise ValueError("min_entities must not exceed max_entities")
+        if self.fallback_min_entities > self.max_entities:
+            raise ValueError("fallback_min_entities must not exceed max_entities")
+        return self
+
+
+class GoogleProductConfig(StrictModel):
+    source_file: Path = Path("raw/google-product-taxonomy/taxonomy-with-ids.en-US.txt")
+    version: str = "2015-02-19"
+    roots: list[str] = Field(
+        default_factory=lambda: [
+            "Plumbing",
+            "Health Care",
+            "Clothing",
+            "Tool Accessories",
+            "Audio",
+            "Pet Supplies",
+            "Toys",
+            "Household Supplies",
+            "Hardware Accessories",
+            "Clothing Accessories",
+        ]
+    )
+
+    @field_validator("roots")
+    @classmethod
+    def validate_unique_roots(cls, roots: list[str]) -> list[str]:
+        if not roots or any(not root.strip() for root in roots):
+            raise ValueError("roots must contain non-empty names")
+        if len(set(roots)) != len(roots):
+            raise ValueError("roots must be unique")
+        return roots
+
+
+class DataConfig(StrictModel):
+    root_dir: Path = Path("../dataset")
+    datasets: list[BenchmarkName]
+    download_timeout_seconds: PositiveFloat = 60.0
+    semeval: SemEvalConfig = Field(default_factory=SemEvalConfig)
+    google_product: GoogleProductConfig = Field(default_factory=GoogleProductConfig)
+
+    @field_validator("datasets")
+    @classmethod
+    def validate_unique_datasets(cls, datasets: list[BenchmarkName]) -> list[BenchmarkName]:
+        if not datasets:
+            raise ValueError("at least one dataset is required")
+        if len(set(datasets)) != len(datasets):
+            raise ValueError("datasets must be unique")
+        return datasets
+
+
+class ModelConfig(StrictModel):
+    name: str
+    provider: ProviderName
+    model: str
+    base_url: str
+    api_key_env: str
+    temperature: float = 0.0
+    timeout_seconds: PositiveFloat = 180.0
+    max_retries: int = Field(default=3, ge=0)
+    seed: int | None = None
+    native_structured_output: bool = False
+    parallel_tool_calls: bool = False
+
+    @field_validator("name", "model", "api_key_env")
+    @classmethod
+    def validate_non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("value must not be empty")
+        return value
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: str) -> str:
+        parsed = urlparse(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("base_url must be an absolute HTTP(S) URL")
+        return value.rstrip("/")
+
+    @field_validator("api_key_env")
+    @classmethod
+    def validate_api_key_env(cls, value: str) -> str:
+        if not value.replace("_", "A").isalnum() or value.upper() != value:
+            raise ValueError("api_key_env must be an uppercase environment variable name")
+        return value
+
+
+class MatrixConfig(StrictModel):
+    prompt_variants: list[PromptVariant]
+    reviewer_enabled: list[bool]
+    repetitions: PositiveInt = 5
+    record_limit: PositiveInt | None = None
+
+    @field_validator("prompt_variants", "reviewer_enabled")
+    @classmethod
+    def validate_non_empty_matrix_axis(cls, values: list[object]) -> list[object]:
+        if not values:
+            raise ValueError("matrix axes must not be empty")
+        if len(set(values)) != len(values):
+            raise ValueError("matrix axes must not contain duplicates")
+        return values
+
+
+class AgentConfig(StrictModel):
+    last_n_messages: PositiveInt = 5
+    max_reviewer_rounds: PositiveInt = 3
+
+
+class OutputConfig(StrictModel):
+    root_dir: Path = Path("../outputs")
+
+
+class TrackingConfig(StrictModel):
+    backend: Literal["none", "mlflow"] = "none"
+    experiment_name: str = "tiga"
+    log_traces: bool = False
+
+    @model_validator(mode="after")
+    def validate_tracing_backend(self) -> TrackingConfig:
+        if self.log_traces and self.backend != "mlflow":
+            raise ValueError("log_traces requires the mlflow tracking backend")
+        return self
+
+
+class ExperimentConfig(StrictModel):
+    schema_version: Literal[1] = 1
+    data: DataConfig
+    models: list[ModelConfig]
+    matrix: MatrixConfig
+    agent: AgentConfig = Field(default_factory=AgentConfig)
+    output: OutputConfig = Field(default_factory=OutputConfig)
+    tracking: TrackingConfig = Field(default_factory=TrackingConfig)
+
+    @field_validator("models")
+    @classmethod
+    def validate_models(cls, models: list[ModelConfig]) -> list[ModelConfig]:
+        if not models:
+            raise ValueError("at least one model is required")
+        names = [model.name for model in models]
+        if len(set(names)) != len(names):
+            raise ValueError("model names must be unique")
+        return models
+
+
+def load_config(path: Path | str) -> ExperimentConfig:
+    config_path = Path(path)
+    with config_path.open("rb") as config_file:
+        raw_config = tomllib.load(config_file)
+    return ExperimentConfig.model_validate(raw_config)
+
+
+def resolve_config_path(config_file: Path | str, configured_path: Path) -> Path:
+    if configured_path.is_absolute():
+        return configured_path
+    return (Path(config_file).resolve().parent / configured_path).resolve()

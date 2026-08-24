@@ -1,0 +1,6 @@
+# Google_Product_Taxonomy_Version: 2021-09-21
+100 - Home & Garden > Plumbing
+101 - Home & Garden > Plumbing > Pipes
+102 - Home & Garden > Plumbing > Pipes > Copper Pipes
+200 - Health & Beauty > Health Care
+201 - Health & Beauty > Health Care > First Aid
