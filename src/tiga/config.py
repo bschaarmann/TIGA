@@ -1,11 +1,20 @@
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveFloat,
+    PositiveInt,
+    field_validator,
+    model_validator,
+)
 
 BenchmarkName = Literal[
     "wordnet",
@@ -15,6 +24,13 @@ BenchmarkName = Literal[
 ]
 PromptVariant = Literal["baseline", "no_few_shot", "no_tool_history", "no_policy"]
 ProviderName = Literal["openai_compatible", "ollama_cloud"]
+
+_ENVIRONMENT_REFERENCE = re.compile(r"^\$\{([A-Z][A-Z0-9_]*)\}$")
+
+
+def environment_reference_name(value: str) -> str | None:
+    match = _ENVIRONMENT_REFERENCE.fullmatch(value)
+    return match.group(1) if match else None
 
 
 class StrictModel(BaseModel):
@@ -105,9 +121,13 @@ class ModelConfig(StrictModel):
     @field_validator("base_url")
     @classmethod
     def validate_base_url(cls, value: str) -> str:
+        if environment_reference_name(value) is not None:
+            return value
         parsed = urlparse(value)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError("base_url must be an absolute HTTP(S) URL")
+            raise ValueError(
+                "base_url must be an absolute HTTP(S) URL or ${ENVIRONMENT_VARIABLE}"
+            )
         return value.rstrip("/")
 
     @field_validator("api_key_env")

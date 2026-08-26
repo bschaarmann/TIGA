@@ -85,6 +85,8 @@ uv run tiga run --config configs/local.toml
 
 Paths are resolved relative to the configuration file. Credentials are read only from the environment variable named by each model's `api_key_env`; secret values do not belong in TOML. The CLI loads the first `.env` found next to the selected TOML or at the nearest parent project root. Existing process environment variables take precedence over `.env` values.
 
+`model` and `base_url` may reference non-secret configuration from the environment with `${VARIABLE_NAME}`. For Azure OpenAI's v1 API, use the `openai_compatible` provider with `model = "${AZURE_OPENAI_DEPLOYMENT}"`, `base_url = "${AZURE_OPENAI_ENDPOINT}"`, and `api_key_env = "AZURE_OPENAI_API_KEY"`. The endpoint must end in `/openai/v1`.
+
 Supported matrix axes include:
 
 - Providers: `ollama_cloud`, `openai_compatible`
@@ -142,7 +144,7 @@ A case succeeds only when the agent invocation completes and the resulting taxon
 
 The repository pins Python dependencies, source revisions or snapshots, source bytes, preprocessing behavior, matrix ordering, and run metadata. These controls reproduce the inputs and execution procedure.
 
-Hosted LLM experiments are not guaranteed to be bit-for-bit deterministic. A provider can update a model behind an unchanged identifier, tool-call behavior can vary, and `temperature = 0` does not guarantee identical responses. Exact numerical reproduction therefore also requires access to the same model revision and provider behavior. The repository currently does not bundle a reference result table or model responses against which a rerun can be compared.
+Hosted LLM experiments are not guaranteed to be bit-for-bit deterministic. A provider can update a model behind an unchanged identifier, tool-call behavior can vary, and `temperature = 0` does not guarantee deterministic responses. Exact numerical reproduction therefore also requires access to the same model revision and provider behavior. The repository currently does not bundle a reference result table or model responses against which a rerun can be compared.
 
 ## Development
 

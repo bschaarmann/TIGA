@@ -4,12 +4,13 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 
-from tiga.config import ModelConfig
+from tiga.config import ModelConfig, environment_reference_name
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,22 @@ def _required_api_key(config: ModelConfig, environ: Mapping[str, str]) -> str:
     return api_key
 
 
+def _resolve_environment_reference(
+    value: str,
+    config: ModelConfig,
+    environ: Mapping[str, str],
+) -> str:
+    variable_name = environment_reference_name(value)
+    if variable_name is None:
+        return value
+    resolved = environ.get(variable_name, "").strip()
+    if not resolved:
+        raise ValueError(
+            f"{variable_name} is not set; it is required by model {config.name!r}"
+        )
+    return resolved
+
+
 def create_chat_model(
     config: ModelConfig,
     *,
@@ -42,9 +59,16 @@ def create_chat_model(
 ) -> ModelHandle:
     environment = os.environ if environ is None else environ
     api_key = _required_api_key(config, environment)
+    model_name = _resolve_environment_reference(config.model, config, environment)
+    base_url = _resolve_environment_reference(config.base_url, config, environment).rstrip("/")
+    parsed_base_url = urlparse(base_url)
+    if parsed_base_url.scheme not in {"http", "https"} or not parsed_base_url.netloc:
+        raise ValueError(
+            f"Resolved base_url for model {config.name!r} must be an absolute HTTP(S) URL"
+        )
 
     common: dict[str, Any] = {
-        "model": config.model,
+        "model": model_name,
         "temperature": config.temperature,
     }
     if config.seed is not None:
@@ -53,7 +77,7 @@ def create_chat_model(
     if config.provider == "openai_compatible":
         model: BaseChatModel = ChatOpenAI(
             **common,
-            base_url=config.base_url,
+            base_url=base_url,
             api_key=api_key,
             timeout=config.timeout_seconds,
             max_retries=0,
@@ -62,7 +86,7 @@ def create_chat_model(
         headers = {"Authorization": f"Bearer {api_key}"}
         model = ChatOllama(
             **common,
-            base_url=config.base_url,
+            base_url=base_url,
             client_kwargs={"headers": headers},
             sync_client_kwargs={"timeout": config.timeout_seconds},
             async_client_kwargs={"timeout": config.timeout_seconds},
