@@ -87,6 +87,8 @@ Paths are resolved relative to the configuration file. Credentials are read only
 
 `model` and `base_url` may reference non-secret configuration from the environment with `${VARIABLE_NAME}`. For Azure OpenAI's v1 API, use the `openai_compatible` provider with `model = "${AZURE_OPENAI_DEPLOYMENT}"`, `base_url = "${AZURE_OPENAI_ENDPOINT}"`, and `api_key_env = "AZURE_OPENAI_API_KEY"`. The endpoint must end in `/openai/v1`.
 
+Models that require OpenAI's Responses API can set `use_responses_api = true`. Omit `temperature` when the endpoint does not support that sampling parameter; configurations that specify a numeric temperature retain the existing behavior.
+
 Supported matrix axes include:
 
 - Providers: `ollama_cloud`, `openai_compatible`

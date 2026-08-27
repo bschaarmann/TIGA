@@ -39,6 +39,7 @@ class ProviderTests(unittest.TestCase):
                 "model": "${AZURE_OPENAI_DEPLOYMENT}",
                 "base_url": "${AZURE_OPENAI_ENDPOINT}",
                 "api_key_env": "AZURE_OPENAI_API_KEY",
+                "temperature": 0.0,
                 "timeout_seconds": 30,
                 "max_retries": 2,
             }
@@ -57,6 +58,31 @@ class ProviderTests(unittest.TestCase):
             model="test-deployment",
             temperature=0.0,
             base_url="https://azure.example.test/openai/v1",
+            api_key="test-key",
+            timeout=30.0,
+            max_retries=0,
+        )
+
+    @patch("tiga.providers.ChatOpenAI")
+    def test_builds_responses_model_without_temperature(self, chat_openai) -> None:
+        config = ModelConfig.model_validate(
+            {
+                "name": "gpt-5.6-luna",
+                "provider": "openai_compatible",
+                "model": "gpt-5.6-luna",
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "OPENAI_API_KEY",
+                "use_responses_api": True,
+                "timeout_seconds": 30,
+            }
+        )
+
+        create_chat_model(config, environ={"OPENAI_API_KEY": "test-key"})
+
+        chat_openai.assert_called_once_with(
+            model="gpt-5.6-luna",
+            use_responses_api=True,
+            base_url="https://api.openai.com/v1",
             api_key="test-key",
             timeout=30.0,
             max_retries=0,
@@ -86,6 +112,7 @@ class ProviderTests(unittest.TestCase):
                 "model": "test-model",
                 "base_url": "https://example.test/v1/",
                 "api_key_env": api_key_env,
+                "temperature": 0.0,
                 "timeout_seconds": 30,
                 "max_retries": 2,
             }

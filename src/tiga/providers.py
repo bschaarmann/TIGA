@@ -67,14 +67,15 @@ def create_chat_model(
             f"Resolved base_url for model {config.name!r} must be an absolute HTTP(S) URL"
         )
 
-    common: dict[str, Any] = {
-        "model": model_name,
-        "temperature": config.temperature,
-    }
+    common: dict[str, Any] = {"model": model_name}
+    if config.temperature is not None:
+        common["temperature"] = config.temperature
     if config.seed is not None:
         common["seed"] = config.seed
 
     if config.provider == "openai_compatible":
+        if config.use_responses_api:
+            common["use_responses_api"] = True
         model: BaseChatModel = ChatOpenAI(
             **common,
             base_url=base_url,

@@ -104,10 +104,11 @@ class ModelConfig(StrictModel):
     model: str
     base_url: str
     api_key_env: str
-    temperature: float = 0.0
+    temperature: float | None = None
     timeout_seconds: PositiveFloat = 180.0
     max_retries: int = Field(default=3, ge=0)
     seed: int | None = None
+    use_responses_api: bool = False
     native_structured_output: bool = False
     parallel_tool_calls: bool = False
 

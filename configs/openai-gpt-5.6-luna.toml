@@ -1,0 +1,35 @@
+schema_version = 1
+
+[data]
+root_dir = "../dataset"
+datasets = ["wordnet"]
+
+[[models]]
+name = "gpt-5.6-luna-openai"
+provider = "openai_compatible"
+model = "gpt-5.6-luna"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+timeout_seconds = 180.0
+max_retries = 3
+use_responses_api = true
+native_structured_output = false
+parallel_tool_calls = false
+
+[matrix]
+prompt_variants = ["no_policy"]
+reviewer_enabled = [false]
+repetitions = 1
+record_limit = 1
+
+[agent]
+last_n_messages = 5
+max_reviewer_rounds = 3
+
+[output]
+root_dir = "../outputs"
+
+[tracking]
+backend = "none"
+experiment_name = "tiga-openai-gpt-5.6-luna"
+log_traces = false
