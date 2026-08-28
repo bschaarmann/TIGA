@@ -33,6 +33,17 @@ class ConfigTests(unittest.TestCase):
             REPOSITORY_ROOT / "dataset",
         )
 
+    def test_loads_gpt_5_6_luna_openai_config(self) -> None:
+        config = load_config(
+            REPOSITORY_ROOT / "configs/openai-gpt-5.6-luna.toml"
+        )
+
+        self.assertEqual(config.data.datasets, ["wordnet"])
+        self.assertEqual(config.models[0].model, "gpt-5.6-luna")
+        self.assertTrue(config.models[0].use_responses_api)
+        self.assertIsNone(config.models[0].temperature)
+        self.assertEqual(config.matrix.record_limit, 1)
+
     def test_pins_historical_google_product_taxonomy_version(self) -> None:
         config = load_config(REPOSITORY_ROOT / "configs/reproduction.toml")
 

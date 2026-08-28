@@ -30,6 +30,64 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(handle.max_retries, 2)
         self.assertFalse(handle.capabilities.parallel_tool_calls)
 
+    @patch("tiga.providers.ChatOpenAI")
+    def test_resolves_openai_model_and_url_from_environment(self, chat_openai) -> None:
+        config = ModelConfig.model_validate(
+            {
+                "name": "azure-openai",
+                "provider": "openai_compatible",
+                "model": "${AZURE_OPENAI_DEPLOYMENT}",
+                "base_url": "${AZURE_OPENAI_ENDPOINT}",
+                "api_key_env": "AZURE_OPENAI_API_KEY",
+                "temperature": 0.0,
+                "timeout_seconds": 30,
+                "max_retries": 2,
+            }
+        )
+
+        create_chat_model(
+            config,
+            environ={
+                "AZURE_OPENAI_DEPLOYMENT": "test-deployment",
+                "AZURE_OPENAI_ENDPOINT": "https://azure.example.test/openai/v1/",
+                "AZURE_OPENAI_API_KEY": "test-key",
+            },
+        )
+
+        chat_openai.assert_called_once_with(
+            model="test-deployment",
+            temperature=0.0,
+            base_url="https://azure.example.test/openai/v1",
+            api_key="test-key",
+            timeout=30.0,
+            max_retries=0,
+        )
+
+    @patch("tiga.providers.ChatOpenAI")
+    def test_builds_responses_model_without_temperature(self, chat_openai) -> None:
+        config = ModelConfig.model_validate(
+            {
+                "name": "gpt-5.6-luna",
+                "provider": "openai_compatible",
+                "model": "gpt-5.6-luna",
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "OPENAI_API_KEY",
+                "use_responses_api": True,
+                "timeout_seconds": 30,
+            }
+        )
+
+        create_chat_model(config, environ={"OPENAI_API_KEY": "test-key"})
+
+        chat_openai.assert_called_once_with(
+            model="gpt-5.6-luna",
+            use_responses_api=True,
+            base_url="https://api.openai.com/v1",
+            api_key="test-key",
+            timeout=30.0,
+            max_retries=0,
+        )
+
     @patch("tiga.providers.ChatOllama")
     def test_builds_ollama_cloud_model_with_bearer_header(self, chat_ollama) -> None:
         config = self._model_config("ollama_cloud", "OLLAMA_API_KEY")
@@ -54,6 +112,7 @@ class ProviderTests(unittest.TestCase):
                 "model": "test-model",
                 "base_url": "https://example.test/v1/",
                 "api_key_env": api_key_env,
+                "temperature": 0.0,
                 "timeout_seconds": 30,
                 "max_retries": 2,
             }
