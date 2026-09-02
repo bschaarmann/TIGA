@@ -79,6 +79,13 @@ Then run:
 uv run tiga run --config configs/local.toml
 ```
 
+### Live example
+
+The animation below shows the policy and taxonomy being updated during a
+one-record smoke test.
+
+![TIGA local smoke test with live policy and taxonomy updates](assets/live-example.gif)
+
 ## Configuration
 
 `configs/reproduction.toml` is the canonical experiment configuration. `configs/openai-compatible.example.toml` shows the alternative OpenAI-compatible provider. TOML is validated strictly: unknown fields, duplicate matrix values, invalid URLs, and unsupported providers fail before an experiment begins.
