@@ -1,23 +1,5 @@
 # From Prompting to Acting: Taxonomy Induction with Tool-Grounded LLM Agents and Runtime-Adaptive Policies
 
-## Authors
-
-Jonas Limniatis (1), Bennet Schaarmann (1), Georg Reuber (2), and [Robert Stahlbock](https://orcid.org/0000-0002-0393-4904) (3, 4, 5)
-
-1. Lufthansa Technik, Hamburg, Germany
-2. Lufthansa Industry Solutions, Norderstedt, Germany
-3. University of Hamburg Business School, Hamburg, Germany
-4. Nordakademie, Elmshorn, Germany
-5. FOM University of Applied Sciences, Essen, Germany
-
-Corresponding author: Robert Stahlbock, robert.stahlbock@uni-hamburg.de
-
-## Abstract
-
-Taxonomies are a central knowledge representation in knowledge-based systems, supporting semantic search, recommendation, product catalog organization, and retrieval-augmented generation. Recent work uses Large Language Models (LLMs) to induce taxonomies from text or entity sets, but iterative free-form generation remains vulnerable to hallucinated entities, invalid hierarchical relations, and inconsistent organizational principles, which undermine structural quality and reproducibility. We propose a new method named TIGA (**T**axonomy **I**nduction with Tool-**G**rounded **A**gents), a knowledge-engineering architecture that formulates taxonomy induction as an iterative decision process over an explicit state and constrained action space. The architecture combines executable taxonomy-editing tools, a short-term interaction memory that records tool calls, rationales, and outcomes, and a runtime-adaptive organizational policy that the agent revises during inference; an optional global reviewer further checks the final taxonomy against policy and candidate coverage. Across four benchmark taxonomies and two LLM backbones, TIGA improves structural quality over prompting-based baselines on most evaluated dataset–backbone configurations, with the largest gains in recall and F1, while incurring higher inference cost due to fine-grained tool interaction. An ablation study quantifies the contribution of policy adaptation, interaction memory, and global review to taxonomy quality. From a knowledge-based systems perspective, our results characterize tool grounding and runtime policy adaptation as a quality–cost trade-off for reliable LLM-based taxonomy induction in structured knowledge systems.
-
-**Keywords:** Taxonomy induction; Agentic LLM systems; Runtime-adaptive policies
-
 ## Repository Scope
 
 This repository provides the TIGA source code and configuration for preparing four benchmark datasets, executing deterministic experiment matrices, and evaluating generated taxonomies with edge, ancestor, and entity precision, recall, and F1 metrics. It does not contain benchmark data, credentials, model responses, or experiment outputs. External data is downloaded from pinned sources and verified before use.
@@ -154,40 +136,6 @@ A case succeeds only when the agent invocation completes and the resulting taxon
 The repository pins Python dependencies, source revisions or snapshots, source bytes, preprocessing behavior, matrix ordering, and run metadata. These controls reproduce the inputs and execution procedure.
 
 Hosted LLM experiments are not guaranteed to be bit-for-bit deterministic. A provider can update a model behind an unchanged identifier, tool-call behavior can vary, and `temperature = 0` does not guarantee deterministic responses. Exact numerical reproduction therefore also requires access to the same model revision and provider behavior. The repository currently does not bundle a reference result table or model responses against which a rerun can be compared.
-
-## Development
-
-Run the network-independent test suite:
-
-```bash
-uv run python -m unittest discover -s tests -v
-```
-
-Check the lockfile and build both distributions:
-
-```bash
-uv lock --check
-uv build
-```
-
-Optional dependencies are separated from the execution core:
-
-```bash
-uv sync --locked --extra tracking
-```
-
-The `tracking` extra installs MLflow. When `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PROJECTNAME` are set, runs are sent to the corresponding DagsHub project; otherwise MLflow uses its configured default store. Tracking is disabled in the canonical configuration.
-
-Enable completed-case tracking and optional LangChain/LangGraph agent traces in a local configuration:
-
-```toml
-[tracking]
-backend = "mlflow"
-experiment_name = "tiga-reproduction"
-log_traces = true
-```
-
-The MLflow backend records the completed case outcome, matrix parameters, hashes of all effective prompts, quality metrics, token and API-call counts, elapsed time, and workspace artifacts. With `log_traces = true`, MLflow additionally traces the main agent, reviewer, model calls, and tool calls. Traces may contain complete prompts, model responses, batch terms, taxonomy state, and tool inputs or outputs; enable them only on an appropriately protected tracking server. A missing tracking extra fails before the first case starts. A later case-logging failure is reported but does not change the completed outcome or its `results.csv` status.
 
 ## Repository layout
 
