@@ -45,6 +45,9 @@ class RunWorkspace:
     def stage(self, taxonomy_md: str) -> None:
         _write_text(self.current_dir / "taxonomy.md", taxonomy_md)
 
+    def write_decisions(self, decisions_jsonl: str) -> None:
+        _write_text(self.current_dir / "decisions.jsonl", decisions_jsonl)
+
 
 @dataclass(frozen=True)
 class RunContext:

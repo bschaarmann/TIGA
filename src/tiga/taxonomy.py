@@ -124,6 +124,88 @@ class TaxonomyTree:
         ]
         return True
 
+    def node(self, node_id: int) -> TaxonomyNode:
+        node = self._find_node(node_id)
+        if node is None:
+            raise ValueError(f"Node with id {node_id} not found")
+        return node
+
+    def children(self, node_id: int) -> list[TaxonomyNode]:
+        return list(self.node(node_id)["children"])
+
+    def parent_of(self, node_id: int) -> int | None:
+        self.node(node_id)
+        parent = self._find_parent(node_id)
+        return None if parent is None else parent["id"]
+
+    def path_to(self, node_id: int) -> list[str]:
+        """Names from the root down to ``node_id``, both included."""
+
+        def walk(node: TaxonomyNode, trail: list[str]) -> list[str] | None:
+            trail = [*trail, node["name"]]
+            if node["id"] == node_id:
+                return trail
+            for child in node["children"]:
+                found = walk(child, trail)
+                if found is not None:
+                    return found
+            return None
+
+        path = walk(self.root, [])
+        if path is None:
+            raise ValueError(f"Node with id {node_id} not found")
+        return path
+
+    def find_by_name(self, name: str) -> int | None:
+        for node_id, node_name, _ in self.iter_nodes():
+            if node_name == name:
+                return node_id
+        return None
+
+    def iter_nodes(self) -> list[tuple[int, str, int | None]]:
+        """All nodes in depth-first order as ``(id, name, parent_id)``."""
+        result: list[tuple[int, str, int | None]] = []
+
+        def walk(node: TaxonomyNode, parent_id: int | None) -> None:
+            result.append((node["id"], node["name"], parent_id))
+            for child in node["children"]:
+                walk(child, node["id"])
+
+        walk(self.root, None)
+        return result
+
+    def _contains(self, ancestor_id: int, node_id: int) -> bool:
+        return self._find_node(node_id, self.node(ancestor_id)) is not None
+
+    def move_node(self, node_id: int, new_parent_id: int) -> None:
+        """Reparent ``node_id`` together with its whole subtree."""
+        if node_id == self.root["id"]:
+            raise ValueError("Cannot move root node")
+        self.node(new_parent_id)
+        if self._contains(node_id, new_parent_id):
+            raise ValueError(
+                f"Cannot move node {node_id} below its own subtree ({new_parent_id})"
+            )
+        node = self.detach(node_id)
+        self.attach(node, new_parent_id)
+
+    def detach(self, node_id: int) -> TaxonomyNode:
+        """Remove ``node_id`` with its subtree and return it for re-attachment."""
+        if node_id == self.root["id"]:
+            raise ValueError("Cannot detach root node")
+        parent = self._find_parent(node_id)
+        if parent is None:
+            raise ValueError(f"Node with id {node_id} not found")
+        node = next(child for child in parent["children"] if child["id"] == node_id)
+        parent["children"] = [
+            child for child in parent["children"] if child["id"] != node_id
+        ]
+        return node
+
+    def attach(self, node: TaxonomyNode, parent_id: int) -> None:
+        """Attach a detached subtree below ``parent_id``."""
+        self.node(parent_id)["children"].append(node)
+
     def to_markdown(
         self,
         node: TaxonomyNode | None = None,

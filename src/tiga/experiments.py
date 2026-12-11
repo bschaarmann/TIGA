@@ -10,7 +10,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from tiga.config import BenchmarkName, ExperimentConfig, ModelConfig, PromptVariant
+from tiga.config import (
+    BenchmarkName,
+    DecisionModelConfig,
+    ExperimentConfig,
+    ModelConfig,
+    PromptVariant,
+    Strategy,
+)
 from tiga.data.io import load_records
 from tiga.data.prepare import dataset_output_path, validate_prepared_data
 from tiga.data.schema import BenchmarkRecord
@@ -40,12 +47,19 @@ RESULT_COLUMNS = (
     "prompt_variant",
     "reviewer",
     "replicated_Id",
+    "strategy",
+    "decision_model",
+    "decision_model_version",
     *METRIC_COLUMNS,
     "input_tokens",
     "output_tokens",
     "total_tokens",
     "inference_time_s",
     "inference_api_calls",
+    "decision_requests",
+    "decision_input_tokens",
+    "escalations",
+    "mean_chosen_probability",
     "status",
     "error",
 )
@@ -53,13 +67,15 @@ RESULT_COLUMNS = (
 
 @dataclass(frozen=True)
 class ExperimentCase:
-    model: ModelConfig
+    model: ModelConfig | None
     prompt_variant: PromptVariant
     reviewer_enabled: bool
     dataset: BenchmarkName
     repetition: int
     record_index: int
     record: BenchmarkRecord
+    strategy: Strategy = "llm_agent"
+    decision_model: DecisionModelConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -71,6 +87,11 @@ class CaseOutcome:
     inference_time_seconds: float = 0.0
     api_calls: int = 0
     error: str | None = None
+    decision_model_version: str = ""
+    decision_requests: int = 0
+    decision_input_tokens: int = 0
+    escalations: int = 0
+    mean_chosen_probability: float | None = None
 
 
 @dataclass(frozen=True)
@@ -89,25 +110,55 @@ def iter_experiment_cases(
     config: ExperimentConfig,
     data_root: Path | str,
 ) -> Iterator[ExperimentCase]:
+    """Expand the matrix.
+
+    ``llm_agent`` iterates models x prompt variants x reviewer settings. The
+    decision strategies have no prompt or reviewer axis: ``jev`` runs once per
+    decision model, ``jev_llm_fallback`` once per decision model and LLM.
+    """
     root = Path(data_root)
-    for model in config.models:
-        for prompt_variant in config.matrix.prompt_variants:
-            for reviewer_enabled in config.matrix.reviewer_enabled:
-                for dataset in config.data.datasets:
-                    records = load_records(dataset_output_path(root, dataset))
-                    if config.matrix.record_limit is not None:
-                        records = records[: config.matrix.record_limit]
-                    for repetition in range(config.matrix.repetitions):
-                        for record_index, record in enumerate(records):
-                            yield ExperimentCase(
-                                model=model,
-                                prompt_variant=prompt_variant,
-                                reviewer_enabled=reviewer_enabled,
-                                dataset=dataset,
-                                repetition=repetition,
-                                record_index=record_index,
-                                record=record,
-                            )
+    records_by_dataset = {}
+    for dataset in config.data.datasets:
+        records = load_records(dataset_output_path(root, dataset))
+        if config.matrix.record_limit is not None:
+            records = records[: config.matrix.record_limit]
+        records_by_dataset[dataset] = records
+
+    def expand(**fields) -> Iterator[ExperimentCase]:
+        for dataset in config.data.datasets:
+            for repetition in range(config.matrix.repetitions):
+                for record_index, record in enumerate(records_by_dataset[dataset]):
+                    yield ExperimentCase(
+                        dataset=dataset,
+                        repetition=repetition,
+                        record_index=record_index,
+                        record=record,
+                        **fields,
+                    )
+
+    for strategy in config.matrix.strategies:
+        if strategy == "llm_agent":
+            for model in config.models:
+                for prompt_variant in config.matrix.prompt_variants:
+                    for reviewer_enabled in config.matrix.reviewer_enabled:
+                        yield from expand(
+                            model=model,
+                            prompt_variant=prompt_variant,
+                            reviewer_enabled=reviewer_enabled,
+                        )
+            continue
+        models: list[ModelConfig | None] = (
+            list(config.models) if strategy == "jev_llm_fallback" else [None]
+        )
+        for decision_model in config.selected_decision_models():
+            for model in models:
+                yield from expand(
+                    model=model,
+                    prompt_variant="no_policy",
+                    reviewer_enabled=False,
+                    strategy=strategy,
+                    decision_model=decision_model,
+                )
 
 
 def _new_run_id() -> str:
@@ -161,17 +212,28 @@ def _result_row(
         "taxo_name": case.dataset,
         "subgraph_index": case.record_index,
         "root": case.record.root,
-        "model_config": case.model.name,
-        "model": case.model.model,
-        "provider": case.model.provider,
+        "model_config": case.model.name if case.model else "",
+        "model": case.model.model if case.model else "",
+        "provider": case.model.provider if case.model else "",
         "prompt_variant": case.prompt_variant,
         "reviewer": str(case.reviewer_enabled).lower(),
         "replicated_Id": case.repetition,
+        "strategy": case.strategy,
+        "decision_model": case.decision_model.name if case.decision_model else "",
+        "decision_model_version": outcome.decision_model_version,
         "input_tokens": outcome.input_tokens,
         "output_tokens": outcome.output_tokens,
         "total_tokens": outcome.input_tokens + outcome.output_tokens,
         "inference_time_s": round(outcome.inference_time_seconds, 6),
         "inference_api_calls": outcome.api_calls,
+        "decision_requests": outcome.decision_requests,
+        "decision_input_tokens": outcome.decision_input_tokens,
+        "escalations": outcome.escalations,
+        "mean_chosen_probability": (
+            ""
+            if outcome.mean_chosen_probability is None
+            else round(outcome.mean_chosen_probability, 6)
+        ),
         "status": "success" if outcome.success else "failed",
         "error": outcome.error or "",
     }

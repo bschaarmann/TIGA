@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tiga.agent import PromptExperimentConfig, TokenUsageAccumulator, create_taxonomy_agent
-from tiga.config import ExperimentConfig, ModelConfig
+from tiga.config import DecisionModelConfig, ExperimentConfig, ModelConfig
 from tiga.experiments import CaseOutcome, ExperimentCase
 from tiga.providers import ModelHandle, create_chat_model
 from tiga.workspace import RunContext, RunWorkspace, new_run_id, reset_workspace
@@ -81,6 +81,7 @@ class AgentCaseExecutor:
     def __init__(self, config: ExperimentConfig) -> None:
         self.config = config
         self._models: dict[str, ModelHandle] = {}
+        self._decision_clients: dict[str, object] = {}
         self._active_workspace: Path | None = None
         if config.tracking.backend == "mlflow":
             from tiga.tracking import enable_mlflow_tracing, ensure_mlflow_available
@@ -94,16 +95,28 @@ class AgentCaseExecutor:
             self._models[model_config.name] = create_chat_model(model_config)
         return self._models[model_config.name]
 
+    def _decision_client(self, config: DecisionModelConfig, record):
+        if config.provider == "oracle":
+            return create_decision_client(config, record)
+        if config.name not in self._decision_clients:
+            self._decision_clients[config.name] = create_decision_client(config, record)
+        return self._decision_clients[config.name]
+
+    def _workspace(self, workspace_dir: Path) -> RunWorkspace:
+        if workspace_dir != self._active_workspace:
+            self._active_workspace = workspace_dir
+            return reset_workspace(workspace_dir)
+        return RunWorkspace(workspace_dir)
+
     def __call__(self, case: ExperimentCase, workspace_dir: Path) -> CaseOutcome:
+        if case.strategy != "llm_agent":
+            return self._run_decision_case(case, workspace_dir)
         from tiga.metrics import evaluate_taxonomy
         from tiga.taxonomy import TaxonomyTree
 
-        if workspace_dir != self._active_workspace:
-            workspace = reset_workspace(workspace_dir)
-            self._active_workspace = workspace_dir
-        else:
-            workspace = RunWorkspace(workspace_dir)
-
+        workspace = self._workspace(workspace_dir)
+        if case.model is None:
+            raise ValueError("llm_agent cases require a model")
         model_handle = self._model(case.model)
         prompt_config = PromptExperimentConfig.from_variant(case.prompt_variant)
         tree = TaxonomyTree(root_name=case.record.root)
@@ -176,3 +189,99 @@ class AgentCaseExecutor:
                     report.run_id,
                 )
         return outcome
+    def _run_decision_case(self, case: ExperimentCase, workspace_dir: Path) -> CaseOutcome:
+        from tiga.decision import ControllerSettings, DecisionController, DecisionUsage
+        from tiga.metrics import evaluate_taxonomy
+        from tiga.taxonomy import TaxonomyTree
+
+        if case.decision_model is None:
+            raise ValueError(f"{case.strategy} cases require a decision model")
+        workspace = self._workspace(workspace_dir)
+        tree = TaxonomyTree(root_name=case.record.root)
+        usage = DecisionUsage()
+        escalate = case.strategy == "jev_llm_fallback"
+        fallback = None
+        if escalate:
+            from tiga.decision.fallback import LlmFallback
+
+            if case.model is None:
+                raise ValueError("jev_llm_fallback cases require a model")
+            fallback = LlmFallback(self._model(case.model).model, usage)
+        decision = self.config.decision
+        settings = ControllerSettings(
+            placement=decision.placement,
+            beam_width=decision.beam_width,
+            ordering=decision.ordering,
+            max_repair_passes=decision.max_repair_passes,
+            adopt_threshold=decision.adopt_threshold,
+            repair_threshold=decision.repair_threshold,
+            escalate_threshold=decision.escalate_threshold,
+            escalate=escalate,
+            seed=case.repetition,
+        )
+        controller = DecisionController(
+            tree,
+            self._decision_client(case.decision_model, case.record),
+            settings,
+            fallback=fallback,
+            usage=usage,
+        )
+        started_at = time.perf_counter()
+        error: str | None = None
+        try:
+            controller.run(case.record.entity_list)
+        except Exception as exception:
+            logger.exception("Decision controller failed")
+            error = str(exception)
+        finally:
+            workspace.stage(tree.to_markdown())
+            workspace.write_decisions(controller.decision_log_jsonl())
+        elapsed = time.perf_counter() - started_at
+
+        structural_error = (
+            _taxonomy_entity_error(tree, case.record.entity_list) if error is None else None
+        )
+        success = error is None and structural_error is None
+        metrics = (
+            flatten_metrics(evaluate_taxonomy(tree, case.record.relation_list))
+            if success
+            else {}
+        )
+        return CaseOutcome(
+            success=success,
+            metrics=metrics,
+            input_tokens=usage.input_tokens + usage.llm_input_tokens,
+            output_tokens=usage.llm_output_tokens,
+            inference_time_seconds=elapsed,
+            api_calls=usage.requests + usage.llm_calls,
+            error=error or structural_error,
+            decision_model_version=usage.model_version,
+            decision_requests=usage.requests,
+            decision_input_tokens=usage.input_tokens,
+            escalations=usage.escalations,
+            mean_chosen_probability=usage.mean_chosen_probability,
+        )
+
+
+def create_decision_client(config: DecisionModelConfig, record, environ=None):
+    """Build the decision client for one case (the oracle needs the record's gold)."""
+    import os
+
+    from tiga.decision import JevClient, OracleClient
+
+    if config.provider == "oracle":
+        return OracleClient(record.relation_list, record.root)
+    environment = os.environ if environ is None else environ
+    api_key = environment.get(config.api_key_env, "").strip()
+    if not api_key:
+        raise ValueError(
+            f"{config.api_key_env} is not set; it is required by decision model "
+            f"{config.name!r}"
+        )
+    return JevClient(
+        base_url=config.base_url,
+        model=config.model,
+        api_key=api_key,
+        timeout_seconds=config.timeout_seconds,
+        max_retries=config.max_retries,
+    )

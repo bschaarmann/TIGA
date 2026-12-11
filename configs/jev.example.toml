@@ -1,0 +1,64 @@
+# Jev decision-model runs (design: docs/design/jev-decision-model.md).
+# Compares the LLM agent with TypeSafe's Jev on the same records.
+schema_version = 1
+
+[data]
+root_dir = "../dataset"
+datasets = ["wordnet", "dblp", "semeval2016-17", "google-product-mini"]
+download_timeout_seconds = 60.0
+
+# The LLM backbone: used by the llm_agent baseline and as the fallback for
+# low-probability decisions in jev_llm_fallback.
+[[models]]
+name = "gemma4-31b-ollama-cloud"
+provider = "ollama_cloud"
+model = "gemma4:31b-cloud"
+base_url = "https://ollama.com"
+api_key_env = "OLLAMA_API_KEY"
+temperature = 0.0
+timeout_seconds = 180.0
+max_retries = 3
+
+# Pin a versioned Jev ID for reproducible results; jev-latest moves between releases.
+[[decision_models]]
+name = "jev-1.14"
+provider = "typesafe"
+model = "jev-1.14.0"
+base_url = "https://api.typesafe.ai"
+api_key_env = "TYPESAFE_API_KEY"
+timeout_seconds = 30.0
+max_retries = 5
+
+# Answers every question from the gold taxonomy: a smoke test without API
+# access and an upper bound. Add "oracle" to matrix.decision_models to run it.
+[[decision_models]]
+name = "oracle"
+provider = "oracle"
+
+[decision]
+placement = "flat"          # one choice over all nodes per term; "beam" descends level by level
+beam_width = 3
+ordering = "given"          # or "generality" (one Jev score request) or "shuffled" (seed = repetition)
+max_repair_passes = 2
+adopt_threshold = 0.7       # noul p(yes) needed to move a sibling under the new term
+repair_threshold = 0.3      # noul p(yes) below which an edge is detached and re-placed
+escalate_threshold = 0.67   # chosen-option probability below which jev_llm_fallback asks the LLM
+
+[matrix]
+strategies = ["llm_agent", "jev", "jev_llm_fallback"]
+decision_models = ["jev-1.14"]
+prompt_variants = ["no_policy"]   # applies to llm_agent only
+reviewer_enabled = [false]        # applies to llm_agent only
+repetitions = 5
+
+[agent]
+last_n_messages = 5
+max_reviewer_rounds = 3
+
+[output]
+root_dir = "../outputs"
+
+[tracking]
+backend = "none"
+experiment_name = "tiga-jev"
+log_traces = false
