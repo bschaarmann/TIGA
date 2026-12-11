@@ -1,0 +1,86 @@
+# Hybrid strategy: the LLM reasons once per case and on the uncertain minority,
+# Jev decides the routine placements (design: docs/design/hybrid-reasoning-decision.md).
+# The hybrid variants below form the ablation ladder of section 8 of the design.
+schema_version = 1
+
+[data]
+root_dir = "../dataset"
+datasets = ["wordnet"]   # full set: ["wordnet", "dblp", "semeval2016-17", "google-product-mini"]
+download_timeout_seconds = 60.0
+
+# Reasoning model for the plan, resolve and review calls (also the llm_agent baseline).
+[[models]]
+name = "gemma4-31b-ollama-cloud"
+provider = "ollama_cloud"
+model = "gemma4:31b-cloud"
+base_url = "https://ollama.com"
+api_key_env = "OLLAMA_API_KEY"
+temperature = 0.0
+timeout_seconds = 180.0
+max_retries = 3
+
+[[decision_models]]
+name = "jev-1.14"
+provider = "typesafe"
+model = "jev-1.14.0"
+api_key_env = "TYPESAFE_API_KEY"
+
+[[decision_models]]
+name = "oracle"
+provider = "oracle"
+
+[decision]
+placement = "flat"          # or "two_stage": skeleton branch first, then a node inside it
+max_repair_passes = 2       # used only when a variant has llm_review = false
+adopt_threshold = 0.7
+repair_threshold = 0.3
+
+# Ladder step 2: glosses only.
+[hybrid_variants.glosses]
+skeleton = false
+guidelines = false
+precedents = false
+defer = false
+llm_resolve = false
+llm_review = false
+
+# Ladder step 3: the full plan (glosses, skeleton, guidelines).
+[hybrid_variants.plan]
+precedents = false
+defer = false
+llm_resolve = false
+llm_review = false
+
+# Ladder step 4: plan + defer + batched LLM resolve.
+[hybrid_variants.resolve]
+precedents = false
+llm_review = false
+
+# Ladder step 5: + precedents.
+[hybrid_variants.precedents]
+llm_review = false
+
+# Ladder step 6: everything, including the Jev-screened LLM review.
+[hybrid_variants.full]
+resolve_threshold = 0.67   # below this Jev probability a term is deferred / sent to the LLM
+resolve_batch_size = 10    # terms per LLM resolve call
+shortlist_k = 5            # Jev candidates shown to the LLM per term
+review_threshold = 0.5     # Jev verify p(yes) below which an edge goes to the LLM review
+
+[matrix]
+strategies = ["jev", "hybrid"]   # add "llm_agent" for the upper reference
+decision_models = ["jev-1.14"]
+hybrid_variants = ["glosses", "plan", "resolve", "precedents", "full"]
+prompt_variants = ["no_policy"]
+reviewer_enabled = [false]
+repetitions = 1
+record_limit = 1
+
+[output]
+root_dir = "../outputs"
+
+[tracking]
+backend = "mlflow"
+experiment_name = "tiga-hybrid"
+tracking_uri = "http://127.0.0.1:5001"  # optional; else MLFLOW_TRACKING_URI or DagsHub env vars
+log_traces = true

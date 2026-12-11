@@ -48,6 +48,7 @@ RESULT_COLUMNS = (
     "reviewer",
     "replicated_Id",
     "strategy",
+    "hybrid_variant",
     "decision_model",
     "decision_model_version",
     *METRIC_COLUMNS,
@@ -59,6 +60,8 @@ RESULT_COLUMNS = (
     "decision_requests",
     "decision_input_tokens",
     "escalations",
+    "deferred",
+    "llm_calls",
     "mean_chosen_probability",
     "status",
     "error",
@@ -76,6 +79,7 @@ class ExperimentCase:
     record: BenchmarkRecord
     strategy: Strategy = "llm_agent"
     decision_model: DecisionModelConfig | None = None
+    hybrid_variant: str | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +95,9 @@ class CaseOutcome:
     decision_requests: int = 0
     decision_input_tokens: int = 0
     escalations: int = 0
+    deferred: int = 0
+    llm_calls: int = 0
+    llm_calls_by_phase: Mapping[str, int] = field(default_factory=dict)
     mean_chosen_probability: float | None = None
 
 
@@ -148,17 +155,24 @@ def iter_experiment_cases(
                         )
             continue
         models: list[ModelConfig | None] = (
-            list(config.models) if strategy == "jev_llm_fallback" else [None]
+            [None] if strategy == "jev" else list(config.models)
+        )
+        variants: list[str | None] = (
+            [name for name, _ in config.selected_hybrid_variants()]
+            if strategy == "hybrid"
+            else [None]
         )
         for decision_model in config.selected_decision_models():
             for model in models:
-                yield from expand(
-                    model=model,
-                    prompt_variant="no_policy",
-                    reviewer_enabled=False,
-                    strategy=strategy,
-                    decision_model=decision_model,
-                )
+                for variant in variants:
+                    yield from expand(
+                        model=model,
+                        prompt_variant="no_policy",
+                        reviewer_enabled=False,
+                        strategy=strategy,
+                        decision_model=decision_model,
+                        hybrid_variant=variant,
+                    )
 
 
 def _new_run_id() -> str:
@@ -219,6 +233,7 @@ def _result_row(
         "reviewer": str(case.reviewer_enabled).lower(),
         "replicated_Id": case.repetition,
         "strategy": case.strategy,
+        "hybrid_variant": case.hybrid_variant or "",
         "decision_model": case.decision_model.name if case.decision_model else "",
         "decision_model_version": outcome.decision_model_version,
         "input_tokens": outcome.input_tokens,
@@ -229,6 +244,8 @@ def _result_row(
         "decision_requests": outcome.decision_requests,
         "decision_input_tokens": outcome.decision_input_tokens,
         "escalations": outcome.escalations,
+        "deferred": outcome.deferred,
+        "llm_calls": outcome.llm_calls,
         "mean_chosen_probability": (
             ""
             if outcome.mean_chosen_probability is None

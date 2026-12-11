@@ -253,7 +253,7 @@ class OracleClient:
         answers: dict[str, Answer] = {}
         for key, question in questions.items():
             kind = question.meta.get("kind")
-            if kind == "place" and isinstance(question, ChoiceQuestion):
+            if kind in {"place", "branch"} and isinstance(question, ChoiceQuestion):
                 answers[key] = self._place(question)
             elif kind == "is_a" and isinstance(question, NoulQuestion):
                 child, parent = question.meta["child"], question.meta["parent"]

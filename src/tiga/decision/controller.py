@@ -23,8 +23,10 @@ from tiga.decision.client import (
 )
 from tiga.decision.questions import (
     HERE_KEY,
+    DecisionContext,
     adopt_key,
     adopt_questions,
+    branch_question,
     generality_questions,
     node_id_from_key,
     place_level_question,
@@ -41,7 +43,7 @@ MAX_CHOICE_OPTIONS = 255
 
 @dataclass(frozen=True)
 class ControllerSettings:
-    placement: Literal["flat", "beam"] = "flat"
+    placement: Literal["flat", "beam", "two_stage"] = "flat"
     beam_width: int = 3
     ordering: Literal["given", "generality", "shuffled"] = "given"
     max_repair_passes: int = 2
@@ -69,6 +71,8 @@ class DecisionUsage:
     llm_calls: int = 0
     llm_input_tokens: int = 0
     llm_output_tokens: int = 0
+    llm_calls_by_phase: dict[str, int] = field(default_factory=dict)
+    deferred: int = 0
 
     def add_response(self, response: DecisionResponse) -> None:
         self.requests += 1
@@ -76,8 +80,9 @@ class DecisionUsage:
         self.latency_seconds += response.latency_seconds
         self.model_versions.add(response.model)
 
-    def add_llm(self, input_tokens: int, output_tokens: int) -> None:
+    def add_llm(self, input_tokens: int, output_tokens: int, phase: str = "fallback") -> None:
         self.llm_calls += 1
+        self.llm_calls_by_phase[phase] = self.llm_calls_by_phase.get(phase, 0) + 1
         self.llm_input_tokens += int(input_tokens or 0)
         self.llm_output_tokens += int(output_tokens or 0)
 
@@ -88,6 +93,18 @@ class DecisionUsage:
     @property
     def model_version(self) -> str:
         return ",".join(sorted(self.model_versions))
+
+
+@dataclass
+class Placement:
+    """Jev's answer for one term, before it is applied."""
+
+    parent_id: int
+    probability: float
+    candidates: list[tuple[int, float]]
+    state: dict[str, Any]
+    adopt: dict[str, NoulQuestion]
+    adopt_answers: dict[str, NoulAnswer]
 
 
 class DecisionController:
@@ -101,7 +118,9 @@ class DecisionController:
         *,
         fallback: Fallback | None = None,
         usage: DecisionUsage | None = None,
+        context: DecisionContext | None = None,
     ) -> None:
+        self.context = context
         self.tree = tree
         self.client = client
         self.settings = settings or ControllerSettings()
@@ -143,20 +162,45 @@ class DecisionController:
     # --------------------------------------------------------------- insert
     def insert(self, term: str, subtree: TaxonomyNode | None = None) -> int:
         """Place ``term`` (or a detached subtree) and adopt matching siblings."""
-        state = render_state(self.tree, term)
-        adopt = adopt_questions(self.tree, term)
-        if self.settings.placement == "beam":
-            parent_id, probability, adopt_answers = self._place_beam(term, state, adopt)
-        else:
-            parent_id, probability, adopt_answers = self._place_flat(term, state, adopt)
-
-        if self.settings.escalate and probability < self.settings.escalate_threshold:
-            question = place_question(self.tree, term)
-            chosen = self.fallback.choose(state, question)  # type: ignore[union-attr]
+        placement = self.decide(term)
+        parent_id = placement.parent_id
+        decided_by = "jev"
+        if self.settings.escalate and placement.probability < self.settings.escalate_threshold:
+            question = place_question(self.tree, term, self.context)
+            chosen = self.fallback.choose(placement.state, question)  # type: ignore[union-attr]
             parent_id = node_id_from_key(chosen)
             self.usage.escalations += 1
+            decided_by = "llm"
             self._record("place_escalated", term=term, chosen=chosen, decided_by="llm")
+        return self.apply(term, parent_id, placement, subtree, decided_by=decided_by)
 
+    def decide(self, term: str) -> Placement:
+        """Ask Jev where ``term`` goes (plus the adopt questions) without editing the tree."""
+        state = render_state(self.tree, term, self.context)
+        adopt = adopt_questions(self.tree, term)
+        if self.settings.placement == "beam":
+            parent_id, probability, adopt_answers, candidates = self._place_beam(
+                term, state, adopt
+            )
+        elif self.settings.placement == "two_stage":
+            parent_id, probability, adopt_answers, candidates = self._place_two_stage(
+                term, state, adopt
+            )
+        else:
+            parent_id, probability, adopt_answers, candidates = self._place_flat(
+                term, state, adopt
+            )
+        return Placement(parent_id, probability, candidates, state, adopt, adopt_answers)
+
+    def apply(
+        self,
+        term: str,
+        parent_id: int,
+        placement: Placement,
+        subtree: TaxonomyNode | None = None,
+        *,
+        decided_by: str = "jev",
+    ) -> int:
         siblings = [child["id"] for child in self.tree.children(parent_id)]
         if subtree is None:
             new_id = self.tree.add_child(parent_id, term)
@@ -166,10 +210,11 @@ class DecisionController:
 
         adopted = []
         for sibling_id in siblings:
-            answer = adopt_answers.get(adopt_key(sibling_id))
+            key = adopt_key(sibling_id)
+            answer = placement.adopt_answers.get(key)
             if answer is None:
                 continue
-            if self._is_yes(answer.probability, state, adopt[adopt_key(sibling_id)]):
+            if self._is_yes(answer.probability, placement.state, placement.adopt[key]):
                 self.tree.move_node(sibling_id, new_id)
                 adopted.append(sibling_id)
         self._record(
@@ -177,8 +222,9 @@ class DecisionController:
             term=term,
             parent_id=parent_id,
             node_id=new_id,
-            probability=probability,
+            probability=placement.probability,
             adopted=adopted,
+            decided_by=decided_by,
         )
         return new_id
 
@@ -187,7 +233,7 @@ class DecisionController:
         term: str,
         state: dict[str, Any],
         adopt: dict[str, NoulQuestion],
-    ) -> tuple[int, float, dict[str, NoulAnswer]]:
+    ) -> tuple[int, float, dict[str, NoulAnswer], list[tuple[int, float]]]:
         if len(self.tree.iter_nodes()) > MAX_CHOICE_OPTIONS:
             raise ValueError(
                 f"Flat placement supports at most {MAX_CHOICE_OPTIONS} nodes; "
@@ -196,24 +242,69 @@ class DecisionController:
         questions: dict[str, Question] = dict(adopt)
         only_root = len(self.tree.iter_nodes()) == 1
         if not only_root:
-            questions["place"] = place_question(self.tree, term)
+            questions["place"] = place_question(self.tree, term, self.context)
+        root_only = [(self.tree.root["id"], 1.0)]
         if not questions:
-            return self.tree.root["id"], 1.0, {}
+            return self.tree.root["id"], 1.0, {}, root_only
         response = self._ask(state, questions, "insert", term=term)
         adopt_answers = self._noul_answers(response, adopt)
         if only_root:
-            return self.tree.root["id"], 1.0, adopt_answers
+            return self.tree.root["id"], 1.0, adopt_answers, root_only
         answer = response.answers["place"]
         assert isinstance(answer, ChoiceAnswer)
         self.usage.chosen_probabilities.append(answer.probability)
-        return node_id_from_key(answer.choice), answer.probability, adopt_answers
+        candidates = sorted(
+            ((node_id_from_key(key), p) for key, p in answer.probabilities.items()),
+            key=lambda item: -item[1],
+        )
+        return node_id_from_key(answer.choice), answer.probability, adopt_answers, candidates
+
+    def _place_two_stage(
+        self,
+        term: str,
+        state: dict[str, Any],
+        adopt: dict[str, NoulQuestion],
+    ) -> tuple[int, float, dict[str, NoulAnswer], list[tuple[int, float]]]:
+        root_id = self.tree.root["id"]
+        if not self.tree.children(root_id):
+            return self._place_flat(term, state, adopt)
+        questions: dict[str, Question] = dict(adopt)
+        questions["branch"] = branch_question(self.tree, term, self.context)
+        response = self._ask(state, questions, "insert_branch", term=term)
+        adopt_answers = self._noul_answers(response, adopt)
+        branch = response.answers["branch"]
+        assert isinstance(branch, ChoiceAnswer)
+        branch_candidates = [
+            (root_id if key == HERE_KEY else node_id_from_key(key), p)
+            for key, p in branch.probabilities.items()
+        ]
+        if branch.choice == HERE_KEY:
+            self.usage.chosen_probabilities.append(branch.probability)
+            return root_id, branch.probability, adopt_answers, sorted(
+                branch_candidates, key=lambda item: -item[1]
+            )
+        branch_id = node_id_from_key(branch.choice)
+        inner = {"place": place_question(self.tree, term, self.context, within=branch_id)}
+        response = self._ask(state, inner, "insert_within", term=term, branch_id=branch_id)
+        answer = response.answers["place"]
+        assert isinstance(answer, ChoiceAnswer)
+        probability = branch.probability * answer.probability
+        self.usage.chosen_probabilities.append(probability)
+        inner_candidates = {
+            node_id_from_key(key): branch.probability * p
+            for key, p in answer.probabilities.items()
+        }
+        for node_id, p in branch_candidates:
+            inner_candidates.setdefault(node_id, p)
+        candidates = sorted(inner_candidates.items(), key=lambda item: -item[1])
+        return node_id_from_key(answer.choice), probability, adopt_answers, candidates
 
     def _place_beam(
         self,
         term: str,
         state: dict[str, Any],
         adopt: dict[str, NoulQuestion],
-    ) -> tuple[int, float, dict[str, NoulAnswer]]:
+    ) -> tuple[int, float, dict[str, NoulAnswer], list[tuple[int, float]]]:
         # Beam entries: (node_id, sum_log_p, decisions, finished)
         beams: list[tuple[int, float, int, bool]] = [(self.tree.root["id"], 0.0, 0, False)]
         adopt_answers: dict[str, NoulAnswer] = {}
@@ -259,7 +350,8 @@ class DecisionController:
         best = max(beams, key=score)
         probability = score(best)
         self.usage.chosen_probabilities.append(probability)
-        return best[0], probability, adopt_answers
+        candidates = [(beam[0], score(beam)) for beam in sorted(beams, key=score, reverse=True)]
+        return best[0], probability, adopt_answers, candidates
 
     # --------------------------------------------------------------- repair
     def repair(self, repair_pass: int = 0) -> bool:
@@ -267,7 +359,7 @@ class DecisionController:
         questions = verify_questions(self.tree)
         if not questions:
             return False
-        state = render_state(self.tree)
+        state = render_state(self.tree, context=self.context)
         response = self._ask(state, questions, "repair", repair_pass=repair_pass)
         failing: list[int] = []
         for key, question in questions.items():

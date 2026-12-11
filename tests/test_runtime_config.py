@@ -12,7 +12,12 @@ from tiga.config import ExperimentConfig, ModelConfig
 from tiga.data.schema import BenchmarkRecord
 from tiga.experiments import CaseOutcome, ExperimentCase
 from tiga.runner import AgentCaseExecutor, RunReport, flatten_metrics, run_agent
-from tiga.tracking import enable_mlflow_tracing, log_case_to_mlflow
+from tiga.tracking import (
+    configure_tracking_uri,
+    enable_mlflow_tracing,
+    log_case_to_mlflow,
+    resolve_tracking_uri,
+)
 from tiga.workspace import RunWorkspace
 
 
@@ -30,12 +35,50 @@ class RuntimeConfigTests(unittest.TestCase):
             },
             clear=True,
         ):
+            configure_tracking_uri()
             enable_mlflow_tracing()
 
         mlflow.set_tracking_uri.assert_called_once_with(
             "https://dagshub.com/researcher/taxonomy.mlflow"
         )
         mlflow.langchain.autolog.assert_called_once_with(log_traces=True)
+
+    @patch("tiga.tracking._load_mlflow")
+    def test_configure_sets_short_http_retry_defaults(self, load_mlflow) -> None:
+        load_mlflow.return_value = MagicMock()
+        with patch.dict(os.environ, {"MLFLOW_HTTP_REQUEST_TIMEOUT": "60"}, clear=True):
+            configure_tracking_uri("sqlite:///mlflow.db")
+            self.assertEqual(os.environ["MLFLOW_HTTP_REQUEST_MAX_RETRIES"], "2")
+            self.assertEqual(os.environ["MLFLOW_HTTP_REQUEST_TIMEOUT"], "60")
+
+    def test_tracking_uri_precedence(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "MLFLOW_TRACKING_URI": "http://env:5000",
+                "MLFLOW_TRACKING_USERNAME": "researcher",
+                "MLFLOW_TRACKING_PROJECTNAME": "taxonomy",
+            },
+            clear=True,
+        ):
+            self.assertEqual(
+                resolve_tracking_uri("http://config:5000"), "http://config:5000"
+            )
+            self.assertEqual(resolve_tracking_uri(), "http://env:5000")
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(resolve_tracking_uri())
+
+    def test_unreachable_tracking_server_fails_fast(self) -> None:
+        import socket
+
+        from tiga.tracking import check_tracking_server
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        with self.assertRaisesRegex(RuntimeError, "not reachable"):
+            check_tracking_server(f"http://127.0.0.1:{port}", timeout=2)
+        check_tracking_server("sqlite:///mlflow.db")  # local stores are not checked
 
     def test_tracking_fails_explicitly_without_mlflow_installed(self) -> None:
         script = """
@@ -202,6 +245,7 @@ else:
     @patch("tiga.tracking.log_case_to_mlflow", side_effect=ConnectionError("offline"))
     @patch("tiga.tracking.configure_mlflow_experiment")
     @patch("tiga.tracking.enable_mlflow_tracing")
+    @patch("tiga.tracking.configure_tracking_uri")
     @patch("tiga.tracking.ensure_mlflow_available")
     @patch("tiga.metrics.evaluate_taxonomy")
     @patch("tiga.runner._taxonomy_entity_error", return_value=None)
@@ -216,6 +260,7 @@ else:
         taxonomy_entity_error,
         evaluate_taxonomy,
         ensure_mlflow_available,
+        configure_tracking_uri,
         enable_mlflow_tracing,
         configure_mlflow_experiment,
         log_case_to_mlflow,
@@ -277,6 +322,7 @@ else:
         self.assertEqual(outcome.metrics["eval_f1_edge"], 1.0)
         self.assertIs(log_case_to_mlflow.call_args.args[3], outcome)
         ensure_mlflow_available.assert_called_once_with()
+        configure_tracking_uri.assert_called_once_with(None)
         self.assertEqual(
             events,
             ["enable_tracing", "configure_experiment", "run_agent"],

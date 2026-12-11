@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from tiga.decision.client import ChoiceQuestion, NoulQuestion, ScoreQuestion
@@ -23,6 +24,32 @@ _IS_A_CRITERIA = {
 }
 
 
+@dataclass
+class DecisionContext:
+    """Reasoning written by an LLM and handed to Jev as extra context (hybrid strategy)."""
+
+    glosses: dict[str, str] = field(default_factory=dict)
+    scopes: dict[str, str] = field(default_factory=dict)
+    guidelines: list[str] = field(default_factory=list)
+    precedents: list[dict[str, str]] = field(default_factory=list)
+    max_precedents: int = 8
+
+    def describe(self, name: str) -> str:
+        parts = [self.glosses.get(name, ""), self.scopes.get(name, "")]
+        return " | ".join(part for part in parts if part)
+
+    def add_precedent(self, term: str, parent: str, rationale: str) -> None:
+        self.precedents.append({"term": term, "parent": parent, "rationale": rationale})
+
+    def recent_precedents(self) -> list[dict[str, str]]:
+        return self.precedents[-self.max_precedents :] if self.max_precedents else []
+
+
+def _with_description(text: str, name: str, context: DecisionContext | None) -> str:
+    description = context.describe(name) if context is not None else ""
+    return f"{text} — {description}" if description else text
+
+
 def node_key(node_id: int) -> str:
     return f"n{node_id}"
 
@@ -41,21 +68,45 @@ def verify_key(node_id: int) -> str:
     return f"verify_n{node_id}"
 
 
-def render_state(tree: TaxonomyTree, term: str | None = None) -> dict[str, Any]:
-    state: dict[str, Any] = {
-        "domain": tree.root["name"],
-        "taxonomy": tree.to_markdown().rstrip("\n"),
-    }
+def render_state(
+    tree: TaxonomyTree,
+    term: str | None = None,
+    context: DecisionContext | None = None,
+) -> dict[str, Any]:
+    state: dict[str, Any] = {"domain": tree.root["name"]}
+    if context is not None and context.guidelines:
+        state["guidelines"] = list(context.guidelines)
+    state["taxonomy"] = tree.to_markdown().rstrip("\n")
+    if context is not None:
+        precedents = context.recent_precedents()
+        if precedents:
+            state["precedents"] = precedents
     if term is not None:
         state["term"] = term
+        if context is not None and context.glosses.get(term):
+            state["term_meaning"] = context.glosses[term]
     return state
 
 
-def place_question(tree: TaxonomyTree, term: str) -> ChoiceQuestion:
-    """P2 flat: choose the most specific existing parent among all nodes."""
+def place_question(
+    tree: TaxonomyTree,
+    term: str,
+    context: DecisionContext | None = None,
+    *,
+    within: int | None = None,
+) -> ChoiceQuestion:
+    """P2 flat: choose the most specific existing parent among all nodes.
+
+    ``within`` restricts the options to one subtree (second stage of two-stage
+    placement).
+    """
     nodes = tree.iter_nodes()
+    if within is not None:
+        allowed = {node_id for node_id, _, _ in _subtree_nodes(tree, within)}
+        nodes = [node for node in nodes if node[0] in allowed]
     criteria = {
-        node_key(node_id): " > ".join(tree.path_to(node_id)) for node_id, _, _ in nodes
+        node_key(node_id): _with_description(" > ".join(tree.path_to(node_id)), name, context)
+        for node_id, name, _ in nodes
     }
     return ChoiceQuestion(
         instructions=(
@@ -63,6 +114,12 @@ def place_question(tree: TaxonomyTree, term: str) -> ChoiceQuestion:
             "Choose the most specific existing category of which it is a kind, type "
             "or subtopic. Each option shows the category's path from the domain root. "
             "Choose the domain root only if no more specific category fits."
+            + (
+                " Use the term's meaning, the category descriptions, the guidelines and "
+                "the precedents in the state."
+                if context is not None
+                else ""
+            )
         ),
         criteria=criteria,
         meta={
@@ -104,6 +161,44 @@ def place_level_question(
             "option_names": option_names,
             "here_key": HERE_KEY,
         },
+    )
+
+
+def _subtree_nodes(tree: TaxonomyTree, node_id: int) -> list[tuple[int, str, int | None]]:
+    result: list[tuple[int, str, int | None]] = []
+
+    def walk(node: dict, parent_id: int | None) -> None:
+        result.append((node["id"], node["name"], parent_id))
+        for child in node["children"]:
+            walk(child, node["id"])
+
+    walk(tree.node(node_id), tree.parent_of(node_id))
+    return result
+
+
+def branch_question(
+    tree: TaxonomyTree,
+    term: str,
+    context: DecisionContext | None = None,
+) -> ChoiceQuestion:
+    """First stage of two-stage placement: which top-level branch, or the root itself."""
+    root = tree.root
+    criteria: dict[str, str | None] = {
+        HERE_KEY: f"None of the branches: '{term}' is itself a top-level category of '{root['name']}'",
+    }
+    option_names = {HERE_KEY: root["name"]}
+    for child in root["children"]:
+        examples = [g["name"] for g in child["children"][:4]]
+        text = child["name"] + (f" (contains e.g. {', '.join(examples)})" if examples else "")
+        criteria[node_key(child["id"])] = _with_description(text, child["name"], context)
+        option_names[node_key(child["id"])] = child["name"]
+    return ChoiceQuestion(
+        instructions=(
+            f"Which top-level branch of the '{root['name']}' taxonomy does '{term}' "
+            "belong to, as a kind, type or subtopic of that branch or of something in it?"
+        ),
+        criteria=criteria,
+        meta={"kind": "branch", "term": term, "option_names": option_names, "here_key": HERE_KEY},
     )
 
 

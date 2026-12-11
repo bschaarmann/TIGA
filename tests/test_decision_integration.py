@@ -163,7 +163,7 @@ class _FakeChatModel:
         self.make_parsed = make_parsed
         self.schemas = []
 
-    def with_structured_output(self, schema, include_raw=False):
+    def with_structured_output(self, schema, method=None, include_raw=False):
         self.schemas.append(schema)
         return _FakeStructured(self.make_parsed(schema))
 
@@ -239,6 +239,8 @@ class DecisionTrackingTests(unittest.TestCase):
             decision_model_version="jev-1.14.0",
             decision_requests=4,
             escalations=1,
+            llm_calls=3,
+            llm_calls_by_phase={"plan": 1, "resolve": 2},
             mean_chosen_probability=0.9,
         )
         mlflow = MagicMock()
@@ -260,6 +262,8 @@ class DecisionTrackingTests(unittest.TestCase):
         metrics = mlflow.log_metrics.call_args.args[0]
         self.assertEqual(metrics["decision_requests"], 4.0)
         self.assertEqual(metrics["mean_chosen_probability"], 0.9)
+        self.assertEqual(metrics["llm_calls_plan"], 1.0)
+        self.assertEqual(metrics["llm_calls_resolve"], 2.0)
 
 
 if __name__ == "__main__":

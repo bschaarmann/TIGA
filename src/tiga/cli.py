@@ -122,8 +122,11 @@ def _print_strategy_summary(results: list[dict[str, str]]) -> None:
         return
     groups: dict[tuple[str, str, str], list[dict[str, str]]] = defaultdict(list)
     for result in results:
+        strategy = result.get("strategy") or "llm_agent"
+        if result.get("hybrid_variant"):
+            strategy = f"{strategy}:{result['hybrid_variant']}"
         key = (
-            result.get("strategy") or "llm_agent",
+            strategy,
             result.get("decision_model") or result.get("model_config") or "",
             result["taxo_name"],
         )
@@ -140,12 +143,14 @@ def _print_strategy_summary(results: list[dict[str, str]]) -> None:
                 *metric_headers,
                 "Time (s)",
                 "Escal.",
+                "LLM calls",
             ),
             [
                 (
                     *_average_row(key, rows),
                     _mean_column(rows, "inference_time_s"),
                     _mean_column(rows, "escalations"),
+                    _mean_column(rows, "llm_calls"),
                 )
                 for key, rows in groups.items()
             ],
