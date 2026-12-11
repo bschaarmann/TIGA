@@ -302,6 +302,7 @@ class AgentCaseExecutor:
             escalations=usage.escalations,
             deferred=usage.deferred,
             llm_calls=usage.llm_calls,
+            llm_calls_by_phase=dict(usage.llm_calls_by_phase),
             mean_chosen_probability=usage.mean_chosen_probability,
         )
         if tracking.backend == "mlflow":

@@ -208,6 +208,10 @@ def log_case_to_mlflow(
                 "escalations": float(outcome.escalations),
                 "deferred": float(outcome.deferred),
                 "llm_calls": float(outcome.llm_calls),
+                **{
+                    f"llm_calls_{phase}": float(count)
+                    for phase, count in outcome.llm_calls_by_phase.items()
+                },
             }
         )
         if outcome.mean_chosen_probability is not None:

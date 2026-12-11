@@ -1,6 +1,7 @@
 # Design: hybrid reasoning + decision model (LLM plans and resolves, Jev decides)
 
-Status: proposal, not implemented. Builds on [`jev-decision-model.md`](jev-decision-model.md) and the controller in
+Status: implemented on branch `claude/hybrid-reasoning-jev` as strategy `hybrid` (see section 10), not yet evaluated
+against real Jev and LLM runs. Builds on [`jev-decision-model.md`](jev-decision-model.md) and the controller in
 `src/tiga/decision/`. Diagram: page 3 of [`tiga-jev-architecture.drawio`](tiga-jev-architecture.drawio).
 
 ## 1. Problem
@@ -162,4 +163,20 @@ Plus a `τ` sweep on step 6 for the cost–quality curve.
 1. Can you share `results.csv` and a few `decisions.jsonl` from the first run (or point me to the MLflow traces)? That
    tells us which of the failure modes in section 1 dominate.
 2. Which LLM should do the plan and resolve calls: the current backbone (`gemma4:31b`) or a stronger reasoning model,
-   given it is called only a few times per case?
+   given it is called only a few times per case? The implementation uses the case's `[[models]]` entry, so a stronger
+   model is a config change.
+
+## 10. Implementation notes
+
+| Area | What exists |
+|---|---|
+| `decision/reasoner.py` | `Reasoner` protocol with `plan`, `resolve`, `review`. `LlmReasoner` uses structured output (pydantic schemas), validates every answer against the batch, the shortlist or the flagged edges, and counts calls and tokens per phase (`plan`, `resolve`, `review`). `OracleReasoner` answers from the gold relations, for smoke tests and upper bounds. |
+| `decision/hybrid.py` | `HybridController`: plan, seed the skeleton under the root, put glosses, scope notes and guidelines into the Jev state; one Jev request per term (placement + speculative adoption, as in the Jev controller); terms with chosen probability below `resolve_threshold` are deferred and re-asked once the tree has grown; the rest go to batched LLM resolve calls with each term's Jev top-`shortlist_k` candidates plus the root; every resolved term becomes a precedent in the Jev state; finally Jev verifies all edges and only edges with p(yes) below `review_threshold` (at most `max_review_edges`) go to one LLM review call. With `llm_review = false` the Jev repair loop of the base controller runs instead. |
+| `decision/questions.py` | `DecisionContext` (glosses, scope notes, guidelines, precedents) rendered into the Jev state and into option descriptions (`path — gloss \| scope`). |
+| `config.py` | Strategy `hybrid`, `[hybrid_variants.<name>]` tables (`HybridConfig`) with one switch per component: `glosses`, `skeleton`, `guidelines`, `precedents`, `defer`, `llm_resolve`, `llm_review`, plus `reasoner = "llm" \| "oracle"` and the thresholds. `matrix.hybrid_variants` selects them. |
+| Results / MLflow | `results.csv` gains `hybrid_variant`, `deferred` and `llm_calls`; MLflow logs LLM calls per phase. Plan, resolve and review calls appear as LangChain spans in the case trace next to the `jev.systemone` spans. |
+| Config | `configs/hybrid.example.toml` runs the ablation ladder of section 8 (`glosses`, `plan`, `resolve`, `precedents`, `full`) next to plain `jev`. |
+| Tests | `tests/test_hybrid.py`: with an oracle Jev and an oracle reasoner every variant reconstructs the gold taxonomy; fake LLMs check validation, deferral, batching, precedents and review moves. |
+
+Smoke test without keys: set `decision_models = ["oracle"]` and `reasoner = "oracle"` in each variant; every case
+should reach F1 1.0.

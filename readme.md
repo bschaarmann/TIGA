@@ -99,6 +99,16 @@ Besides the LLM agent, TIGA can build a taxonomy with TypeSafe's Jev decision mo
 
 Set `TYPESAFE_API_KEY` in `.env` (Jev access is granted through TypeSafe's console) and pin a versioned model ID such as `jev-1.14.0`. Decision strategies ignore the prompt-variant and reviewer axes and run without a policy. The `oracle` decision provider answers every question from the gold taxonomy; it needs no API key and is useful as a smoke test (it should reach F1 1.0) and as an upper bound. Each decision-model case also writes `decisions.jsonl` next to `taxonomy.md`, and `results.csv` adds strategy, Jev request, token, escalation and probability columns. With `[tracking] backend = "mlflow"`, decision-model cases are logged like agent cases (parameters, metrics, `decisions.jsonl`, final taxonomy). With `log_traces = true`, each case also becomes one MLflow trace: a `decision_case` root span with the terms and the final taxonomy, and one `jev.systemone` child span per Jev request holding the exact state and questions sent and every answer with its probabilities. LLM fallback calls appear as LangChain spans in the same trace.
 
+### Hybrid strategy (LLM reasons, Jev decides)
+
+Plain Jev places terms without reasoning. The `hybrid` strategy keeps Jev for the routine decisions and uses the configured LLM only where reasoning pays off: one plan call per case (glosses for the terms, a top-level skeleton with scope notes, and placement guidelines, all added to Jev's context), batched resolve calls for the terms Jev is unsure about (the LLM picks from Jev's top candidates), and one review call for the edges Jev flags as doubtful. Resolved terms are fed back to Jev as precedents. Every component can be switched off in a `[hybrid_variants.<name>]` table, so `configs/hybrid.example.toml` runs the full ablation ladder:
+
+```bash
+uv run tiga run --config configs/hybrid.example.toml
+```
+
+It needs `TYPESAFE_API_KEY` and the LLM's key (`OLLAMA_API_KEY` for the default backbone). For a run without keys, use the `oracle` decision model and `reasoner = "oracle"` in each variant. `results.csv` adds `hybrid_variant`, `deferred` and `llm_calls`. The design is in [docs/design/hybrid-reasoning-decision.md](docs/design/hybrid-reasoning-decision.md).
+
 ## Data
 
 The preparation command creates JSON Lines files at `dataset/processed/<benchmark>/test.json`. Every record has a root, an entity list, and directed parent-child relations. Source URLs, source checksums, expected output checksums, transformations, rights notes, and the SemEval citation are documented in [dataset/README.md](dataset/README.md).

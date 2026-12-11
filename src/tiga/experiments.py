@@ -97,6 +97,7 @@ class CaseOutcome:
     escalations: int = 0
     deferred: int = 0
     llm_calls: int = 0
+    llm_calls_by_phase: Mapping[str, int] = field(default_factory=dict)
     mean_chosen_probability: float | None = None
 
 
