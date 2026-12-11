@@ -7,8 +7,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
-from langchain.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
+
+from tiga.decision.structured import invoke_structured
 
 if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
@@ -156,23 +157,27 @@ or one of its descendants."""
 class LlmReasoner:
     """Reasoning-model calls of the hybrid strategy, all with structured output."""
 
-    def __init__(self, model: BaseChatModel, usage: DecisionUsage) -> None:
+    def __init__(
+        self,
+        model: BaseChatModel,
+        usage: DecisionUsage,
+        *,
+        native_structured_output: bool = False,
+    ) -> None:
         self.model = model
         self.usage = usage
+        self.native_structured_output = native_structured_output
 
     def _invoke(self, schema: type[BaseModel], system: str, prompt: str, phase: str) -> Any:
-        structured = self.model.with_structured_output(schema, include_raw=True)
-        result = structured.invoke([SystemMessage(system), HumanMessage(prompt)])
-        raw = result.get("raw") if isinstance(result, Mapping) else None
-        usage = getattr(raw, "usage_metadata", None) or {}
-        self.usage.add_llm(
-            usage.get("input_tokens", 0), usage.get("output_tokens", 0), phase=phase
+        return invoke_structured(
+            self.model,
+            schema,
+            system,
+            prompt,
+            usage=self.usage,
+            phase=phase,
+            native_structured_output=self.native_structured_output,
         )
-        parsed = result.get("parsed") if isinstance(result, Mapping) else result
-        if parsed is None:
-            error = result.get("parsing_error") if isinstance(result, Mapping) else None
-            raise ValueError(f"LLM {phase} call returned no parsable answer: {error}")
-        return parsed
 
     def plan(self, root: str, terms: Sequence[str], *, max_skeleton: int = 15) -> Plan:
         prompt = (
@@ -215,7 +220,7 @@ class LlmReasoner:
             blocks.append(f"### {item.term}{meaning}\n{options}")
         prompt = (
             f"## Root\n{root}\n\n"
-            + (f"## Guidelines\n" + "\n".join(f"- {g}" for g in guidelines) + "\n\n" if guidelines else "")
+            + ("## Guidelines\n" + "\n".join(f"- {g}" for g in guidelines) + "\n\n" if guidelines else "")
             + f"## Current taxonomy\n{taxonomy}\n\n## Terms to place\n"
             + "\n\n".join(blocks)
         )
@@ -244,7 +249,7 @@ class LlmReasoner:
         )
         prompt = (
             f"## Root\n{root}\n\n"
-            + (f"## Guidelines\n" + "\n".join(f"- {g}" for g in guidelines) + "\n\n" if guidelines else "")
+            + ("## Guidelines\n" + "\n".join(f"- {g}" for g in guidelines) + "\n\n" if guidelines else "")
             + f"## Taxonomy (node keys are n<ID>)\n{taxonomy}\n\n## Flagged edges\n{edges}"
         )
         output: _ReviewOutput = self._invoke(_ReviewOutput, _REVIEW_SYSTEM, prompt, "review")

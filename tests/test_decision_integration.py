@@ -163,7 +163,7 @@ class _FakeChatModel:
         self.make_parsed = make_parsed
         self.schemas = []
 
-    def with_structured_output(self, schema, include_raw=False):
+    def with_structured_output(self, schema, method=None, include_raw=False):
         self.schemas.append(schema)
         return _FakeStructured(self.make_parsed(schema))
 
