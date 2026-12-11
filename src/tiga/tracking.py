@@ -31,24 +31,33 @@ def ensure_mlflow_available() -> None:
     _load_mlflow()
 
 
-def _configure_tracking_uri(mlflow) -> None:
+def resolve_tracking_uri(configured_uri: str | None = None) -> str | None:
+    """Config value wins, then ``MLFLOW_TRACKING_URI``, then DagsHub credentials."""
+    if configured_uri:
+        return configured_uri
+    if uri := os.environ.get("MLFLOW_TRACKING_URI"):
+        return uri
     username = os.environ.get("MLFLOW_TRACKING_USERNAME")
     project_name = os.environ.get("MLFLOW_TRACKING_PROJECTNAME")
     if username and project_name:
-        mlflow.set_tracking_uri(
-            f"https://dagshub.com/{username}/{project_name}.mlflow"
-        )
+        return f"https://dagshub.com/{username}/{project_name}.mlflow"
+    return None
+
+
+def configure_tracking_uri(configured_uri: str | None = None) -> None:
+    mlflow = _load_mlflow()
+    uri = resolve_tracking_uri(configured_uri)
+    if uri:
+        mlflow.set_tracking_uri(uri)
 
 
 def enable_mlflow_tracing() -> None:
     mlflow = _load_mlflow()
-    _configure_tracking_uri(mlflow)
     mlflow.langchain.autolog(log_traces=True)
 
 
 def configure_mlflow_experiment(experiment_name: str):
     mlflow = _load_mlflow()
-    _configure_tracking_uri(mlflow)
     mlflow.set_experiment(experiment_name)
     return mlflow
 

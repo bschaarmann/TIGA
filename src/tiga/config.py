@@ -234,6 +234,7 @@ class OutputConfig(StrictModel):
 class TrackingConfig(StrictModel):
     backend: Literal["none", "mlflow"] = "none"
     experiment_name: str = "tiga"
+    tracking_uri: str | None = None
     log_traces: bool = False
 
     @model_validator(mode="after")
