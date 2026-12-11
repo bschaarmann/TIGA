@@ -83,7 +83,21 @@ Supported matrix axes include:
 - Providers: `ollama_cloud`, `openai_compatible`
 - Prompt variants: `baseline`, `no_few_shot`, `no_tool_history`, `no_policy`
 - Reviewer: enabled or disabled
+- Strategies: `llm_agent` (default), `jev`, `jev_llm_fallback` (see below)
+- Decision models: optional subset of `[[decision_models]]` names
 - Repetitions and an optional per-dataset `record_limit`
+
+## Decision-model runs (Jev)
+
+Besides the LLM agent, TIGA can build a taxonomy with TypeSafe's Jev decision model. A deterministic controller asks Jev closed questions (which existing category is the parent of this term, is this node a kind of the new term, does this edge still hold) and applies the edits itself, one Jev request per term. The design, its rationale and the evaluation plan are in [docs/design/jev-decision-model.md](docs/design/jev-decision-model.md).
+
+`configs/jev.example.toml` compares three strategies on the same records:
+
+- `llm_agent`: the LLM agent described above.
+- `jev`: every decision by Jev.
+- `jev_llm_fallback`: decisions whose chosen-option probability falls below `decision.escalate_threshold` are asked once more, as the same closed question, to the configured LLM.
+
+Set `TYPESAFE_API_KEY` in `.env` (Jev access is granted through TypeSafe's console) and pin a versioned model ID such as `jev-1.14.0`. Decision strategies ignore the prompt-variant and reviewer axes and run without a policy. The `oracle` decision provider answers every question from the gold taxonomy; it needs no API key and is useful as a smoke test (it should reach F1 1.0) and as an upper bound. Each decision-model case also writes `decisions.jsonl` next to `taxonomy.md`, and `results.csv` adds strategy, Jev request, token, escalation and probability columns. MLflow logging currently covers `llm_agent` cases only.
 
 ## Data
 
@@ -142,6 +156,8 @@ Hosted LLM experiments are not guaranteed to be bit-for-bit deterministic. A pro
 - `configs/`: strict experiment configurations
 - `src/tiga/`: CLI, configuration, experiment runner, metrics, and workspace persistence
 - `src/tiga/agent/`: taxonomy-agent factory, prompts, middleware, and reviewer
+- `src/tiga/decision/`: Jev decision controller, Jev and oracle clients, question builders, and LLM fallback
+- `docs/design/`: design documents and architecture diagrams
 - `src/tiga/data/`: benchmark download, validation, and transformation
 - `tests/`: network-independent unit and integration tests
 - `dataset/`: data provenance documentation; generated data is ignored

@@ -1,6 +1,6 @@
 # Design: replacing the reasoning LLM step with the Jev decision model
 
-Status: proposal, not implemented. Branch `claude/project-thread-mevkgs`.
+Status: implemented on branch `claude/project-thread-mevkgs` (controller, clients, config, tests); not yet run against Jev.
 Diagram: [`tiga-jev-architecture.drawio`](tiga-jev-architecture.drawio) (page 1 is the current architecture, page 2 the
 proposed one).
 
@@ -125,7 +125,7 @@ run is a Jev decision error, which the decision log attributes to P2, P3 or P4.
 
 ### 4.5 Confidence and the LLM fallback
 
-Three run modes, as a new matrix axis `strategy`:
+Three run modes, as a new matrix axis `strategies`:
 
 - `llm_agent`: today's agent, unchanged (baseline).
 - `jev`: every decision by Jev; low-probability answers are taken anyway and logged.
@@ -179,8 +179,8 @@ existing `results.csv` for the comparison.
 
 1. Request early access at typesafe.ai and create an API key in the console. Put `TYPESAFE_API_KEY` in the ignored
    `.env` (TIGA already loads `.env` and reads keys only from the environment).
-2. Add `typesafe-sdk` as an optional extra (`uv add --optional jev typesafe-sdk`); its Python floor (3.11) matches
-   TIGA's. Alternatively call the HTTPS endpoint with `httpx`; the client is wrapped behind one interface either way.
+2. No extra dependency: the implementation calls the HTTPS endpoint with `httpx` (already installed through
+   LangChain). `typesafe-sdk` (Python ≥ 3.11) could replace it behind the same `DecisionClient` interface.
 3. Configure the decision model in TOML, pinned to a version:
 
    ```toml
@@ -203,7 +203,7 @@ existing `results.csv` for the comparison.
    escalate_threshold = 0.67
 
    [matrix]
-   strategy = ["llm_agent", "jev", "jev_llm_fallback"]
+   strategies = ["llm_agent", "jev", "jev_llm_fallback"]
    decision_models = ["jev-1.14"]
    prompt_variants = ["no_policy"]
    reviewer_enabled = [false]
@@ -244,7 +244,7 @@ Changes to existing files:
 | `providers.py` | No change; the fallback reuses `create_chat_model` |
 | `configs/` | New `jev.example.toml` |
 | `.env.example` | Add `TYPESAFE_API_KEY=` |
-| `pyproject.toml` | Optional extra `jev = ["typesafe-sdk>=0.7,<1"]` |
+| `pyproject.toml` | No change (httpx is already a transitive dependency) |
 | `tests/` | `test_taxonomy_tree.py` (move, cycles); new `test_decision_controller.py` (oracle reproduces gold for random orders; flat and beam placement; repair pass; escalation path with a fake client; 429 retry); `test_config.py` (new sections and axes) |
 | `readme.md` | Section on running with Jev |
 
@@ -253,7 +253,7 @@ generator from the first draft is dropped.
 
 ## 8. Evaluation plan
 
-Same records and metrics, new `strategy` axis. Report per dataset: edge/ancestor/entity F1, wall time per case, Jev
+Same records and metrics, new `strategies` axis. Report per dataset: edge/ancestor/entity F1, wall time per case, Jev
 requests and input tokens per case, escalation rate, LLM tokens. Run `ordering = "shuffled"` with the repetition index
 as seed to measure order sensitivity. Also record per-primitive accuracy against the oracle on the dev split, which
 shows where Jev loses quality.
@@ -272,7 +272,18 @@ decider" from "different procedure". It is cheap, because the fallback already a
   full matrix may need throttling.
 - **Determinism**: TypeSafe says similar inputs give similar answers, not identical ones; keep repetitions.
 
-## 10. Resolved questions
+## 10. Implementation notes
+
+- Config: `[[decision_models]]` with providers `typesafe` and `oracle` (gold answers, no API key), `[decision]`,
+  and matrix axes `strategies` and `decision_models`. Decision strategies run once per decision model (and once per
+  LLM for `jev_llm_fallback`) and skip the prompt-variant and reviewer axes.
+- `results.csv` adds `strategy`, `decision_model`, `decision_model_version`, `decision_requests`,
+  `decision_input_tokens`, `escalations`, `mean_chosen_probability`; `input_tokens` is Jev plus LLM input tokens.
+- In the speculative mode, P3 questions are asked for every non-root node; the beam variant sends them with the
+  first level request.
+- MLflow logging is not wired for decision cases yet.
+
+## 11. Resolved questions
 
 1. Jev access: Bennet has early access and an API key (2026-12-11).
 2. Adopt mode: one request per term (`adopt_mode = "speculative"`) is the default (2026-12-11).
