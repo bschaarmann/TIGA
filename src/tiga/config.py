@@ -24,6 +24,9 @@ BenchmarkName = Literal[
 ]
 PromptVariant = Literal["baseline", "no_few_shot", "no_tool_history", "no_policy"]
 ProviderName = Literal["openai_compatible", "ollama_cloud"]
+Strategy = Literal["llm_agent", "jev", "jev_llm_fallback"]
+DecisionProviderName = Literal["typesafe", "oracle"]
+DECISION_STRATEGIES: frozenset[str] = frozenset({"jev", "jev_llm_fallback"})
 
 _ENVIRONMENT_REFERENCE = re.compile(r"^\$\{([A-Z][A-Z0-9_]*)\}$")
 
@@ -139,13 +142,52 @@ class ModelConfig(StrictModel):
         return value
 
 
+class DecisionModelConfig(StrictModel):
+    name: str
+    provider: DecisionProviderName = "typesafe"
+    model: str = "jev-1.14.0"
+    base_url: str = "https://api.typesafe.ai"
+    api_key_env: str = "TYPESAFE_API_KEY"
+    timeout_seconds: PositiveFloat = 30.0
+    max_retries: int = Field(default=5, ge=0)
+
+    @field_validator("name", "model", "api_key_env")
+    @classmethod
+    def validate_non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("value must not be empty")
+        return value
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_base_url(cls, value: str) -> str:
+        return ModelConfig.validate_base_url(value)
+
+    @field_validator("api_key_env")
+    @classmethod
+    def validate_api_key_env(cls, value: str) -> str:
+        return ModelConfig.validate_api_key_env(value)
+
+
+class DecisionConfig(StrictModel):
+    placement: Literal["flat", "beam"] = "flat"
+    beam_width: PositiveInt = 3
+    ordering: Literal["given", "generality", "shuffled"] = "given"
+    max_repair_passes: int = Field(default=2, ge=0)
+    adopt_threshold: float = Field(default=0.7, ge=0.5, le=1.0)
+    repair_threshold: float = Field(default=0.3, ge=0.0, le=0.5)
+    escalate_threshold: float = Field(default=0.67, ge=0.0, le=1.0)
+
+
 class MatrixConfig(StrictModel):
     prompt_variants: list[PromptVariant]
     reviewer_enabled: list[bool]
+    strategies: list[Strategy] = Field(default_factory=lambda: ["llm_agent"])
+    decision_models: list[str] | None = None
     repetitions: PositiveInt = 5
     record_limit: PositiveInt | None = None
 
-    @field_validator("prompt_variants", "reviewer_enabled")
+    @field_validator("prompt_variants", "reviewer_enabled", "strategies")
     @classmethod
     def validate_non_empty_matrix_axis(cls, values: list[object]) -> list[object]:
         if not values:
@@ -181,6 +223,8 @@ class ExperimentConfig(StrictModel):
     data: DataConfig
     models: list[ModelConfig]
     matrix: MatrixConfig
+    decision_models: list[DecisionModelConfig] = Field(default_factory=list)
+    decision: DecisionConfig = Field(default_factory=DecisionConfig)
     agent: AgentConfig = Field(default_factory=AgentConfig)
     output: OutputConfig = Field(default_factory=OutputConfig)
     tracking: TrackingConfig = Field(default_factory=TrackingConfig)
@@ -194,6 +238,40 @@ class ExperimentConfig(StrictModel):
         if len(set(names)) != len(names):
             raise ValueError("model names must be unique")
         return models
+
+    @field_validator("decision_models")
+    @classmethod
+    def validate_decision_models(
+        cls,
+        models: list[DecisionModelConfig],
+    ) -> list[DecisionModelConfig]:
+        names = [model.name for model in models]
+        if len(set(names)) != len(names):
+            raise ValueError("decision model names must be unique")
+        return models
+
+    @model_validator(mode="after")
+    def validate_decision_strategies(self) -> ExperimentConfig:
+        uses_decisions = any(
+            strategy in DECISION_STRATEGIES for strategy in self.matrix.strategies
+        )
+        known = {model.name for model in self.decision_models}
+        selected = self.matrix.decision_models
+        if selected is not None:
+            if not selected or len(set(selected)) != len(selected):
+                raise ValueError("matrix.decision_models must be non-empty and unique")
+            unknown = sorted(set(selected) - known)
+            if unknown:
+                raise ValueError(f"unknown decision models in matrix: {unknown}")
+        if uses_decisions and not self.decision_models:
+            raise ValueError("jev strategies require at least one [[decision_models]] entry")
+        return self
+
+    def selected_decision_models(self) -> list[DecisionModelConfig]:
+        if self.matrix.decision_models is None:
+            return list(self.decision_models)
+        by_name = {model.name: model for model in self.decision_models}
+        return [by_name[name] for name in self.matrix.decision_models]
 
 
 def load_config(path: Path | str) -> ExperimentConfig:

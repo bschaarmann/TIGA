@@ -111,6 +111,48 @@ def _average_row(
     return (*label, f"{len(successful)}/{len(rows)}", *averages)
 
 
+def _mean_column(rows: list[dict[str, str]], column: str) -> str:
+    values = [float(row[column]) for row in rows if row.get(column)]
+    return f"{fmean(values):.2f}" if values else "n/a"
+
+
+def _print_strategy_summary(results: list[dict[str, str]]) -> None:
+    strategies = {result.get("strategy") or "llm_agent" for result in results}
+    if strategies == {"llm_agent"}:
+        return
+    groups: dict[tuple[str, str, str], list[dict[str, str]]] = defaultdict(list)
+    for result in results:
+        key = (
+            result.get("strategy") or "llm_agent",
+            result.get("decision_model") or result.get("model_config") or "",
+            result["taxo_name"],
+        )
+        groups[key].append(result)
+    metric_headers = tuple(label for _, label in _SUMMARY_METRICS)
+    print("\nBy strategy and dataset, across all repetitions")
+    print(
+        _format_table(
+            (
+                "Strategy",
+                "Model",
+                "Dataset",
+                "Success",
+                *metric_headers,
+                "Time (s)",
+                "Escal.",
+            ),
+            [
+                (
+                    *_average_row(key, rows),
+                    _mean_column(rows, "inference_time_s"),
+                    _mean_column(rows, "escalations"),
+                )
+                for key, rows in groups.items()
+            ],
+        )
+    )
+
+
 def _print_run_result_summary(results_path: Path) -> None:
     with results_path.open(encoding="utf-8", newline="") as results_file:
         results = list(csv.DictReader(results_file))
@@ -147,6 +189,7 @@ def _print_run_result_summary(results_path: Path) -> None:
             ],
         )
     )
+    _print_strategy_summary(results)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

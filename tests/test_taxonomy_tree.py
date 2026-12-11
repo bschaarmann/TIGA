@@ -4,6 +4,37 @@ from tiga.taxonomy import RemoveCategoryTool, TaxonomyTree
 
 
 class TaxonomyTreeTests(unittest.TestCase):
+    def test_moves_subtree_and_refuses_cycles(self) -> None:
+        tree = TaxonomyTree()
+        animals = tree.add_child(0, "Animals")
+        dogs = tree.add_child(0, "Dogs")
+        puppies = tree.add_child(dogs, "Puppies")
+
+        tree.move_node(dogs, animals)
+
+        self.assertEqual(tree.parent_of(dogs), animals)
+        self.assertEqual(tree.path_to(puppies), ["ROOT", "Animals", "Dogs", "Puppies"])
+        self.assertEqual(tree.find_by_name("Puppies"), puppies)
+        with self.assertRaises(ValueError):
+            tree.move_node(animals, puppies)
+        with self.assertRaises(ValueError):
+            tree.move_node(0, animals)
+
+    def test_detach_and_attach_keep_ids_and_subtree(self) -> None:
+        tree = TaxonomyTree()
+        animals = tree.add_child(0, "Animals")
+        dogs = tree.add_child(animals, "Dogs")
+        tree.add_child(dogs, "Puppies")
+
+        subtree = tree.detach(dogs)
+        self.assertEqual(tree.get_all_node_names(), ["ROOT", "Animals"])
+        tree.attach(subtree, 0)
+
+        self.assertEqual(
+            [(node_id, name, parent) for node_id, name, parent in tree.iter_nodes()],
+            [(0, "ROOT", None), (1, "Animals", 0), (2, "Dogs", 0), (3, "Puppies", 2)],
+        )
+
     def test_assigns_stable_ids_and_removes_complete_subtree(self) -> None:
         tree = TaxonomyTree()
         animals_id = tree.add_child(0, "Animals")

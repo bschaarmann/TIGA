@@ -3,11 +3,16 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from typing import TYPE_CHECKING
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import asdict
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from tiga.agent.prompts import PromptExperimentConfig
+    from tiga.decision.client import DecisionClient, DecisionResponse, Question
     from tiga.experiments import CaseOutcome, ExperimentCase
+    from tiga.taxonomy import TaxonomyTree
     from tiga.workspace import RunWorkspace
 
 
@@ -52,13 +57,97 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+class TracingDecisionClient:
+    """Records every decision-model request as an MLflow span.
+
+    Span inputs hold the exact ``state`` and question payloads sent to Jev; span
+    outputs hold every answer (probabilities included), the model version, input
+    tokens and latency.
+    """
+
+    def __init__(self, client: DecisionClient) -> None:
+        self.client = client
+        self._mlflow = _load_mlflow()
+
+    def ask(
+        self,
+        state: Mapping[str, Any] | str,
+        questions: Mapping[str, Question],
+    ) -> DecisionResponse:
+        model = getattr(self.client, "model", "")
+        with self._mlflow.start_span(name="jev.systemone", span_type="LLM") as span:
+            span.set_inputs(
+                {
+                    "model": model,
+                    "state": state,
+                    "questions": {
+                        key: question.payload() for key, question in questions.items()
+                    },
+                }
+            )
+            span.set_attributes(
+                {
+                    "question_count": len(questions),
+                    "question_kinds": sorted(
+                        {str(question.meta.get("kind", "")) for question in questions.values()}
+                    ),
+                }
+            )
+            response = self.client.ask(state, questions)
+            span.set_outputs(
+                {
+                    "model": response.model,
+                    "answers": {
+                        key: {"type": type(answer).__name__, **asdict(answer)}
+                        for key, answer in response.answers.items()
+                    },
+                    "input_tokens": response.input_tokens,
+                    "latency_seconds": round(response.latency_seconds, 4),
+                }
+            )
+            return response
+
+
+@contextmanager
+def decision_case_span(
+    case: ExperimentCase,
+    tree: TaxonomyTree,
+    run_id: str,
+) -> Iterator[None]:
+    """Root span for one decision-model case; Jev and LLM fallback spans nest below it."""
+    mlflow = _load_mlflow()
+    with mlflow.start_span(name="decision_case", span_type="AGENT") as span:
+        span.set_inputs(
+            {
+                "root": case.record.root,
+                "terms": list(case.record.entity_list),
+                "strategy": case.strategy,
+                "decision_model": case.decision_model.name if case.decision_model else "",
+            }
+        )
+        mlflow.update_current_trace(
+            tags={
+                "tiga.run_id": run_id,
+                "tiga.dataset": case.dataset,
+                "tiga.record_index": str(case.record_index),
+                "tiga.repetition": str(case.repetition),
+                "tiga.strategy": case.strategy,
+            }
+        )
+        try:
+            yield
+        finally:
+            span.set_outputs({"taxonomy": tree.to_markdown()})
+
+
 def log_case_to_mlflow(
     experiment_name: str,
     run_id: str,
     case: ExperimentCase,
     outcome: CaseOutcome,
     workspace: RunWorkspace,
-    prompt_config: PromptExperimentConfig,
+    prompt_config: PromptExperimentConfig | None,
+    decision_settings: Mapping[str, Any] | None = None,
 ) -> None:
     mlflow = configure_mlflow_experiment(experiment_name)
 
@@ -67,20 +156,41 @@ def log_case_to_mlflow(
         "dataset": case.dataset,
         "record_index": case.record_index,
         "root": case.record.root,
-        "model_config": case.model.name,
-        "model": case.model.model,
-        "provider": case.model.provider,
+        "model_config": case.model.name if case.model else "",
+        "model": case.model.model if case.model else "",
+        "provider": case.model.provider if case.model else "",
+        "strategy": case.strategy,
         "prompt_variant": case.prompt_variant,
         "reviewer": case.reviewer_enabled,
         "repetition": case.repetition,
         "batch_size": len(case.record.entity_list),
-        "system_prompt_sha256": _sha256(prompt_config.system_prompt),
-        "task_prompt_sha256": _sha256(prompt_config.task_prompt),
-        "reviewer_system_prompt_sha256": _sha256(
-            prompt_config.reviewer_system_prompt
-        ),
-        "reviewer_state_prompt_sha256": _sha256(prompt_config.reviewer_state_prompt),
     }
+    if prompt_config is not None:
+        parameters.update(
+            {
+                "system_prompt_sha256": _sha256(prompt_config.system_prompt),
+                "task_prompt_sha256": _sha256(prompt_config.task_prompt),
+                "reviewer_system_prompt_sha256": _sha256(
+                    prompt_config.reviewer_system_prompt
+                ),
+                "reviewer_state_prompt_sha256": _sha256(
+                    prompt_config.reviewer_state_prompt
+                ),
+            }
+        )
+    if case.decision_model is not None:
+        parameters.update(
+            {
+                "decision_model": case.decision_model.name,
+                "decision_provider": case.decision_model.provider,
+                "decision_model_id": case.decision_model.model,
+                "decision_model_version": outcome.decision_model_version,
+                **{
+                    f"decision_{name}": value
+                    for name, value in (decision_settings or {}).items()
+                },
+            }
+        )
     metrics = {
         "success": float(outcome.success),
         "input_tokens": float(outcome.input_tokens),
@@ -89,6 +199,16 @@ def log_case_to_mlflow(
         "inference_time_seconds": outcome.inference_time_seconds,
         **{name: float(value) for name, value in outcome.metrics.items()},
     }
+    if case.decision_model is not None:
+        metrics.update(
+            {
+                "decision_requests": float(outcome.decision_requests),
+                "decision_input_tokens": float(outcome.decision_input_tokens),
+                "escalations": float(outcome.escalations),
+            }
+        )
+        if outcome.mean_chosen_probability is not None:
+            metrics["mean_chosen_probability"] = outcome.mean_chosen_probability
     report = {
         "success": outcome.success,
         "metrics": dict(outcome.metrics),
