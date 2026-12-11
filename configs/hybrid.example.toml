@@ -5,7 +5,7 @@ schema_version = 1
 
 [data]
 root_dir = "../dataset"
-datasets = ["wordnet", "dblp", "semeval2016-17", "google-product-mini"]
+datasets = ["wordnet"]   # full set: ["wordnet", "dblp", "semeval2016-17", "google-product-mini"]
 download_timeout_seconds = 60.0
 
 # Reasoning model for the plan, resolve and review calls (also the llm_agent baseline).
@@ -80,6 +80,6 @@ record_limit = 1
 root_dir = "../outputs"
 
 [tracking]
-backend = "none"
+backend = "mlflow"
 experiment_name = "tiga-hybrid"
-log_traces = false
+log_traces = true
