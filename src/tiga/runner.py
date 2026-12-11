@@ -90,8 +90,8 @@ class AgentCaseExecutor:
                 ensure_mlflow_available,
             )
 
-            ensure_mlflow_available()
             configure_tracking_uri(config.tracking.tracking_uri)
+            ensure_mlflow_available()
             if config.tracking.log_traces:
                 enable_mlflow_tracing()
 

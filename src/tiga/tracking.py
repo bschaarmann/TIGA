@@ -39,7 +39,6 @@ REACHABILITY_TIMEOUT_SECONDS = 10.0
 def ensure_mlflow_available() -> None:
     """Fail fast when MLflow is missing or its tracking server cannot be reached."""
     mlflow = _load_mlflow()
-    _configure_tracking_uri(mlflow)
     check_tracking_server(mlflow.get_tracking_uri())
 
 
@@ -80,7 +79,13 @@ def resolve_tracking_uri(configured_uri: str | None = None) -> str | None:
     return None
 
 
+def _apply_http_defaults() -> None:
+    for name, value in _MLFLOW_HTTP_DEFAULTS.items():
+        os.environ.setdefault(name, value)
+
+
 def configure_tracking_uri(configured_uri: str | None = None) -> None:
+    _apply_http_defaults()
     mlflow = _load_mlflow()
     uri = resolve_tracking_uri(configured_uri)
     if uri:
@@ -88,6 +93,7 @@ def configure_tracking_uri(configured_uri: str | None = None) -> None:
 
 
 def enable_mlflow_tracing() -> None:
+    _apply_http_defaults()
     mlflow = _load_mlflow()
     mlflow.langchain.autolog(log_traces=True)
 

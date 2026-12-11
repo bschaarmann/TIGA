@@ -60,6 +60,23 @@ class RuntimeConfigTests(unittest.TestCase):
             self.assertEqual(os.environ["MLFLOW_HTTP_REQUEST_MAX_RETRIES"], "2")
         mlflow.set_tracking_uri.assert_not_called()
 
+    def test_tracking_uri_precedence(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "MLFLOW_TRACKING_URI": "http://env:5000",
+                "MLFLOW_TRACKING_USERNAME": "researcher",
+                "MLFLOW_TRACKING_PROJECTNAME": "taxonomy",
+            },
+            clear=True,
+        ):
+            self.assertEqual(
+                resolve_tracking_uri("http://config:5000"), "http://config:5000"
+            )
+            self.assertEqual(resolve_tracking_uri(), "http://env:5000")
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(resolve_tracking_uri())
+
     def test_unreachable_tracking_server_fails_fast(self) -> None:
         import socket
 
