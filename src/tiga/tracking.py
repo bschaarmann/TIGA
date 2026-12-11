@@ -37,10 +37,7 @@ REACHABILITY_TIMEOUT_SECONDS = 10.0
 
 
 def ensure_mlflow_available() -> None:
-    """Fail fast when MLflow is missing or its tracking server cannot be reached."""
-    mlflow = _load_mlflow()
-    _configure_tracking_uri(mlflow)
-    check_tracking_server(mlflow.get_tracking_uri())
+    _load_mlflow()
 
 
 def check_tracking_server(
@@ -52,7 +49,9 @@ def check_tracking_server(
     itself); only connection errors and timeouts fail. Local stores (sqlite,
     file) are not checked.
     """
-    if not tracking_uri.startswith(("http://", "https://")):
+    if not isinstance(tracking_uri, str) or not tracking_uri.startswith(
+        ("http://", "https://")
+    ):
         return
     import requests
 
@@ -62,8 +61,8 @@ def check_tracking_server(
         raise RuntimeError(
             f"MLflow tracking server {tracking_uri} is not reachable "
             f"({type(error).__name__}). Start the server or check the network, "
-            "set MLFLOW_TRACKING_URI (for example sqlite:///mlflow.db) for a local "
-            'store, or set [tracking] backend = "none".'
+            "point [tracking] tracking_uri or MLFLOW_TRACKING_URI elsewhere (for "
+            'example sqlite:///mlflow.db), or set [tracking] backend = "none".'
         ) from error
 
 
@@ -80,11 +79,18 @@ def resolve_tracking_uri(configured_uri: str | None = None) -> str | None:
     return None
 
 
-def configure_tracking_uri(configured_uri: str | None = None) -> None:
+def configure_tracking_uri(
+    configured_uri: str | None = None, *, check_reachable: bool = True
+) -> None:
+    """Set the tracking URI and fail fast when an HTTP(S) server does not answer."""
     mlflow = _load_mlflow()
+    for name, value in _MLFLOW_HTTP_DEFAULTS.items():
+        os.environ.setdefault(name, value)
     uri = resolve_tracking_uri(configured_uri)
     if uri:
         mlflow.set_tracking_uri(uri)
+    if check_reachable:
+        check_tracking_server(mlflow.get_tracking_uri())
 
 
 def enable_mlflow_tracing() -> None:
