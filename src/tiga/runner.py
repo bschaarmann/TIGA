@@ -223,6 +223,11 @@ class AgentCaseExecutor:
         experiment_name = (
             f"{tracking.experiment_name}-{case.dataset}-{case.strategy}"
         )
+        hybrid_config = (
+            self.config.hybrid_variants[case.hybrid_variant]
+            if case.strategy == "hybrid" and case.hybrid_variant
+            else None
+        )
         client = self._decision_client(case.decision_model, case.record)
         trace_case = None
         if tracking.backend == "mlflow":
@@ -243,13 +248,20 @@ class AgentCaseExecutor:
                     case.dataset,
                     case.record_index,
                 )
-        controller = DecisionController(
-            tree,
-            client,
-            settings,
-            fallback=fallback,
-            usage=usage,
-        )
+        if case.strategy == "hybrid":
+            if hybrid_config is None:
+                raise ValueError("hybrid cases require a hybrid variant")
+            controller = self._hybrid_controller(
+                case, tree, client, settings, hybrid_config, usage
+            )
+        else:
+            controller = DecisionController(
+                tree,
+                client,
+                settings,
+                fallback=fallback,
+                usage=usage,
+            )
         report_run_id = new_run_id()
         started_at = time.perf_counter()
         error: str | None = None
@@ -288,6 +300,8 @@ class AgentCaseExecutor:
             decision_requests=usage.requests,
             decision_input_tokens=usage.input_tokens,
             escalations=usage.escalations,
+            deferred=usage.deferred,
+            llm_calls=usage.llm_calls,
             mean_chosen_probability=usage.mean_chosen_probability,
         )
         if tracking.backend == "mlflow":
@@ -301,13 +315,41 @@ class AgentCaseExecutor:
                     outcome,
                     workspace,
                     None,
-                    decision_settings=decision.model_dump(),
+                    decision_settings={
+                        **decision.model_dump(),
+                        **(
+                            {f"hybrid_{k}": v for k, v in hybrid_config.model_dump().items()}
+                            if hybrid_config is not None
+                            else {}
+                        ),
+                    },
                 )
             except Exception:
                 logger.exception(
                     "MLflow logging failed for completed case %s", report_run_id
                 )
         return outcome
+
+    def _hybrid_controller(self, case, tree, client, settings, hybrid_config, usage):
+        from tiga.decision.hybrid import HybridController, HybridSettings
+        from tiga.decision.reasoner import LlmReasoner, OracleReasoner
+
+        values = hybrid_config.model_dump()
+        reasoner_kind = values.pop("reasoner")
+        if reasoner_kind == "oracle":
+            reasoner = OracleReasoner(case.record.relation_list, case.record.root)
+        else:
+            if case.model is None:
+                raise ValueError("hybrid cases with an LLM reasoner require a model")
+            reasoner = LlmReasoner(self._model(case.model).model, usage)
+        return HybridController(
+            tree,
+            client,
+            reasoner,
+            settings,
+            HybridSettings(**values),
+            usage=usage,
+        )
 
 
 def create_decision_client(config: DecisionModelConfig, record, environ=None):

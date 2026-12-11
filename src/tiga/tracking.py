@@ -160,6 +160,7 @@ def log_case_to_mlflow(
         "model": case.model.model if case.model else "",
         "provider": case.model.provider if case.model else "",
         "strategy": case.strategy,
+        "hybrid_variant": case.hybrid_variant or "",
         "prompt_variant": case.prompt_variant,
         "reviewer": case.reviewer_enabled,
         "repetition": case.repetition,
@@ -205,6 +206,8 @@ def log_case_to_mlflow(
                 "decision_requests": float(outcome.decision_requests),
                 "decision_input_tokens": float(outcome.decision_input_tokens),
                 "escalations": float(outcome.escalations),
+                "deferred": float(outcome.deferred),
+                "llm_calls": float(outcome.llm_calls),
             }
         )
         if outcome.mean_chosen_probability is not None:

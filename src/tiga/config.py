@@ -24,9 +24,9 @@ BenchmarkName = Literal[
 ]
 PromptVariant = Literal["baseline", "no_few_shot", "no_tool_history", "no_policy"]
 ProviderName = Literal["openai_compatible", "ollama_cloud"]
-Strategy = Literal["llm_agent", "jev", "jev_llm_fallback"]
+Strategy = Literal["llm_agent", "jev", "jev_llm_fallback", "hybrid"]
 DecisionProviderName = Literal["typesafe", "oracle"]
-DECISION_STRATEGIES: frozenset[str] = frozenset({"jev", "jev_llm_fallback"})
+DECISION_STRATEGIES: frozenset[str] = frozenset({"jev", "jev_llm_fallback", "hybrid"})
 
 _ENVIRONMENT_REFERENCE = re.compile(r"^\$\{([A-Z][A-Z0-9_]*)\}$")
 
@@ -170,7 +170,7 @@ class DecisionModelConfig(StrictModel):
 
 
 class DecisionConfig(StrictModel):
-    placement: Literal["flat", "beam"] = "flat"
+    placement: Literal["flat", "beam", "two_stage"] = "flat"
     beam_width: PositiveInt = 3
     ordering: Literal["given", "generality", "shuffled"] = "given"
     max_repair_passes: int = Field(default=2, ge=0)
@@ -179,11 +179,36 @@ class DecisionConfig(StrictModel):
     escalate_threshold: float = Field(default=0.67, ge=0.0, le=1.0)
 
 
+class HybridConfig(StrictModel):
+    """One hybrid variant: which reasoning components are on (docs/design/hybrid-reasoning-decision.md)."""
+
+    reasoner: Literal["llm", "oracle"] = "llm"
+    glosses: bool = True
+    skeleton: bool = True
+    guidelines: bool = True
+    precedents: bool = True
+    defer: bool = True
+    llm_resolve: bool = True
+    llm_review: bool = True
+    resolve_threshold: float = Field(default=0.67, ge=0.0, le=1.0)
+    resolve_batch_size: PositiveInt = 10
+    shortlist_k: PositiveInt = 5
+    review_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    max_review_edges: PositiveInt = 40
+    max_skeleton: PositiveInt = 15
+    max_precedents: int = Field(default=8, ge=0)
+
+
+def _default_hybrid_variants() -> dict[str, HybridConfig]:
+    return {"full": HybridConfig()}
+
+
 class MatrixConfig(StrictModel):
     prompt_variants: list[PromptVariant]
     reviewer_enabled: list[bool]
     strategies: list[Strategy] = Field(default_factory=lambda: ["llm_agent"])
     decision_models: list[str] | None = None
+    hybrid_variants: list[str] | None = None
     repetitions: PositiveInt = 5
     record_limit: PositiveInt | None = None
 
@@ -225,6 +250,7 @@ class ExperimentConfig(StrictModel):
     matrix: MatrixConfig
     decision_models: list[DecisionModelConfig] = Field(default_factory=list)
     decision: DecisionConfig = Field(default_factory=DecisionConfig)
+    hybrid_variants: dict[str, HybridConfig] = Field(default_factory=_default_hybrid_variants)
     agent: AgentConfig = Field(default_factory=AgentConfig)
     output: OutputConfig = Field(default_factory=OutputConfig)
     tracking: TrackingConfig = Field(default_factory=TrackingConfig)
@@ -265,7 +291,20 @@ class ExperimentConfig(StrictModel):
                 raise ValueError(f"unknown decision models in matrix: {unknown}")
         if uses_decisions and not self.decision_models:
             raise ValueError("jev strategies require at least one [[decision_models]] entry")
+        variants = self.matrix.hybrid_variants
+        if variants is not None:
+            if not variants or len(set(variants)) != len(variants):
+                raise ValueError("matrix.hybrid_variants must be non-empty and unique")
+            unknown_variants = sorted(set(variants) - set(self.hybrid_variants))
+            if unknown_variants:
+                raise ValueError(f"unknown hybrid variants in matrix: {unknown_variants}")
+        if "hybrid" in self.matrix.strategies and not self.hybrid_variants:
+            raise ValueError("the hybrid strategy requires at least one hybrid variant")
         return self
+
+    def selected_hybrid_variants(self) -> list[tuple[str, HybridConfig]]:
+        names = self.matrix.hybrid_variants or list(self.hybrid_variants)
+        return [(name, self.hybrid_variants[name]) for name in names]
 
     def selected_decision_models(self) -> list[DecisionModelConfig]:
         if self.matrix.decision_models is None:
