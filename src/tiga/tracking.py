@@ -27,11 +27,51 @@ def _load_mlflow():
     return mlflow
 
 
+# MLflow retries an unreachable server 7 times with up to 120 s per request, so a
+# server that is down looks like a hang. Shorter defaults; .env or the shell can override.
+_MLFLOW_HTTP_DEFAULTS = {
+    "MLFLOW_HTTP_REQUEST_MAX_RETRIES": "2",
+    "MLFLOW_HTTP_REQUEST_TIMEOUT": "30",
+}
+REACHABILITY_TIMEOUT_SECONDS = 10.0
+
+
 def ensure_mlflow_available() -> None:
-    _load_mlflow()
+    """Fail fast when MLflow is missing or its tracking server cannot be reached."""
+    mlflow = _load_mlflow()
+    _configure_tracking_uri(mlflow)
+    check_tracking_server(mlflow.get_tracking_uri())
+
+
+def check_tracking_server(
+    tracking_uri: str, *, timeout: float = REACHABILITY_TIMEOUT_SECONDS
+) -> None:
+    """Raise a clear error when an HTTP(S) tracking server does not answer.
+
+    Any HTTP response counts as reachable (authentication is checked by MLflow
+    itself); only connection errors and timeouts fail. Local stores (sqlite,
+    file) are not checked.
+    """
+    if not tracking_uri.startswith(("http://", "https://")):
+        return
+    import requests
+
+    try:
+        requests.get(tracking_uri, timeout=timeout, allow_redirects=False)
+    except requests.RequestException as error:
+        raise RuntimeError(
+            f"MLflow tracking server {tracking_uri} is not reachable "
+            f"({type(error).__name__}). Start the server or check the network, "
+            "set MLFLOW_TRACKING_URI (for example sqlite:///mlflow.db) for a local "
+            'store, or set [tracking] backend = "none".'
+        ) from error
 
 
 def _configure_tracking_uri(mlflow) -> None:
+    for name, value in _MLFLOW_HTTP_DEFAULTS.items():
+        os.environ.setdefault(name, value)
+    if os.environ.get("MLFLOW_TRACKING_URI"):
+        return  # an explicit URI wins over the DagsHub shortcut
     username = os.environ.get("MLFLOW_TRACKING_USERNAME")
     project_name = os.environ.get("MLFLOW_TRACKING_PROJECTNAME")
     if username and project_name:
