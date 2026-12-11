@@ -272,8 +272,7 @@ decider" from "different procedure". It is cheap, because the fallback already a
   full matrix may need throttling.
 - **Determinism**: TypeSafe says similar inputs give similar answers, not identical ones; keep repetitions.
 
-## 10. Open questions
+## 10. Resolved questions
 
-1. Do you already have Jev early access and an API key?
-2. Should P3 default to `speculative` (one request per term, more tokens) or `two_step` (two requests, fewer tokens)?
-   The design defaults to `speculative`, since tokens are cheap and latency is the goal.
+1. Jev access: Bennet has early access and an API key (2026-12-11).
+2. Adopt mode: one request per term (`adopt_mode = "speculative"`) is the default (2026-12-11).
