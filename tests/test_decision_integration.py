@@ -190,5 +190,77 @@ class LlmFallbackTests(unittest.TestCase):
         self.assertTrue(fallback.verify({"term": "x"}, NoulQuestion("Is a a kind of b?")))
 
 
+
+class DecisionTrackingTests(unittest.TestCase):
+    def test_tracing_client_records_exact_payloads_and_answers(self) -> None:
+        from unittest.mock import MagicMock, patch
+
+        from tiga.decision import OracleClient
+        from tiga.decision.questions import is_a_question
+        from tiga.tracking import TracingDecisionClient
+
+        mlflow = MagicMock()
+        span = mlflow.start_span.return_value.__enter__.return_value
+        with patch("tiga.tracking._load_mlflow", return_value=mlflow):
+            client = TracingDecisionClient(OracleClient([("food", "fruit")], "food"))
+            response = client.ask(
+                {"term": "fruit"}, {"q": is_a_question("fruit", "food")}
+            )
+
+        self.assertEqual(response.answers["q"].probability, 1.0)
+        mlflow.start_span.assert_called_once_with(name="jev.systemone", span_type="LLM")
+        inputs = span.set_inputs.call_args.args[0]
+        self.assertEqual(inputs["state"], {"term": "fruit"})
+        self.assertEqual(inputs["questions"]["q"]["type"], "noul")
+        outputs = span.set_outputs.call_args.args[0]
+        self.assertEqual(outputs["answers"]["q"], {"type": "NoulAnswer", "probability": 1.0})
+
+    def test_logs_decision_case_without_prompt_config(self) -> None:
+        from unittest.mock import MagicMock, patch
+
+        from tiga.experiments import CaseOutcome, ExperimentCase
+        from tiga.tracking import log_case_to_mlflow
+        from tiga.workspace import RunWorkspace
+
+        config = _config()
+        case = ExperimentCase(
+            model=None,
+            prompt_variant="no_policy",
+            reviewer_enabled=False,
+            dataset="wordnet",
+            repetition=0,
+            record_index=0,
+            record=_RECORDS[0],
+            strategy="jev",
+            decision_model=config.decision_models[0],
+        )
+        outcome = CaseOutcome(
+            success=True,
+            decision_model_version="jev-1.14.0",
+            decision_requests=4,
+            escalations=1,
+            mean_chosen_probability=0.9,
+        )
+        mlflow = MagicMock()
+        with patch("tiga.tracking._load_mlflow", return_value=mlflow):
+            log_case_to_mlflow(
+                "experiment",
+                "run-1",
+                case,
+                outcome,
+                RunWorkspace(Path("unused")),
+                None,
+                decision_settings={"placement": "flat"},
+            )
+
+        parameters = {call.args[0]: call.args[1] for call in mlflow.log_param.call_args_list}
+        self.assertEqual(parameters["decision_model_version"], "jev-1.14.0")
+        self.assertEqual(parameters["decision_placement"], "flat")
+        self.assertNotIn("system_prompt_sha256", parameters)
+        metrics = mlflow.log_metrics.call_args.args[0]
+        self.assertEqual(metrics["decision_requests"], 4.0)
+        self.assertEqual(metrics["mean_chosen_probability"], 0.9)
+
+
 if __name__ == "__main__":
     unittest.main()

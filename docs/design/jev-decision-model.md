@@ -281,7 +281,8 @@ decider" from "different procedure". It is cheap, because the fallback already a
   `decision_input_tokens`, `escalations`, `mean_chosen_probability`; `input_tokens` is Jev plus LLM input tokens.
 - In the speculative mode, P3 questions are asked for every non-root node; the beam variant sends them with the
   first level request.
-- MLflow logging is not wired for decision cases yet.
+- MLflow: decision cases log parameters, metrics and the workspace like agent cases; with `log_traces = true` each
+  case is one trace with a `jev.systemone` span per request (exact inputs and answers) and the LLM fallback nested.
 
 ## 11. Resolved questions
 

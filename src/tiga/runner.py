@@ -219,17 +219,46 @@ class AgentCaseExecutor:
             escalate=escalate,
             seed=case.repetition,
         )
+        tracking = self.config.tracking
+        experiment_name = (
+            f"{tracking.experiment_name}-{case.dataset}-{case.strategy}"
+        )
+        client = self._decision_client(case.decision_model, case.record)
+        trace_case = None
+        if tracking.backend == "mlflow":
+            try:
+                from tiga.tracking import (
+                    TracingDecisionClient,
+                    configure_mlflow_experiment,
+                    decision_case_span,
+                )
+
+                configure_mlflow_experiment(experiment_name)
+                if tracking.log_traces:
+                    client = TracingDecisionClient(client)
+                    trace_case = decision_case_span
+            except Exception:
+                logger.exception(
+                    "MLflow experiment setup failed for %s record %d",
+                    case.dataset,
+                    case.record_index,
+                )
         controller = DecisionController(
             tree,
-            self._decision_client(case.decision_model, case.record),
+            client,
             settings,
             fallback=fallback,
             usage=usage,
         )
+        report_run_id = new_run_id()
         started_at = time.perf_counter()
         error: str | None = None
         try:
-            controller.run(case.record.entity_list)
+            if trace_case is not None:
+                with trace_case(case, tree, report_run_id):
+                    controller.run(case.record.entity_list)
+            else:
+                controller.run(case.record.entity_list)
         except Exception as exception:
             logger.exception("Decision controller failed")
             error = str(exception)
@@ -247,7 +276,7 @@ class AgentCaseExecutor:
             if success
             else {}
         )
-        return CaseOutcome(
+        outcome = CaseOutcome(
             success=success,
             metrics=metrics,
             input_tokens=usage.input_tokens + usage.llm_input_tokens,
@@ -261,6 +290,24 @@ class AgentCaseExecutor:
             escalations=usage.escalations,
             mean_chosen_probability=usage.mean_chosen_probability,
         )
+        if tracking.backend == "mlflow":
+            try:
+                from tiga.tracking import log_case_to_mlflow
+
+                log_case_to_mlflow(
+                    experiment_name,
+                    report_run_id,
+                    case,
+                    outcome,
+                    workspace,
+                    None,
+                    decision_settings=decision.model_dump(),
+                )
+            except Exception:
+                logger.exception(
+                    "MLflow logging failed for completed case %s", report_run_id
+                )
+        return outcome
 
 
 def create_decision_client(config: DecisionModelConfig, record, environ=None):
