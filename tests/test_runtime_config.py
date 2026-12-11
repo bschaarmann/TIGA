@@ -44,21 +44,12 @@ class RuntimeConfigTests(unittest.TestCase):
         mlflow.langchain.autolog.assert_called_once_with(log_traces=True)
 
     @patch("tiga.tracking._load_mlflow")
-    def test_explicit_tracking_uri_wins_over_dagshub(self, load_mlflow) -> None:
-        mlflow = MagicMock()
-        load_mlflow.return_value = mlflow
-        with patch.dict(
-            os.environ,
-            {
-                "MLFLOW_TRACKING_URI": "sqlite:///mlflow.db",
-                "MLFLOW_TRACKING_USERNAME": "researcher",
-                "MLFLOW_TRACKING_PROJECTNAME": "taxonomy",
-            },
-            clear=True,
-        ):
-            enable_mlflow_tracing()
+    def test_configure_sets_short_http_retry_defaults(self, load_mlflow) -> None:
+        load_mlflow.return_value = MagicMock()
+        with patch.dict(os.environ, {"MLFLOW_HTTP_REQUEST_TIMEOUT": "60"}, clear=True):
+            configure_tracking_uri("sqlite:///mlflow.db")
             self.assertEqual(os.environ["MLFLOW_HTTP_REQUEST_MAX_RETRIES"], "2")
-        mlflow.set_tracking_uri.assert_not_called()
+            self.assertEqual(os.environ["MLFLOW_HTTP_REQUEST_TIMEOUT"], "60")
 
     def test_tracking_uri_precedence(self) -> None:
         with patch.dict(

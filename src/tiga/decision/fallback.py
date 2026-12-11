@@ -6,10 +6,10 @@ import json
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
-from langchain.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field, create_model
 
 from tiga.decision.client import ChoiceQuestion, NoulQuestion
+from tiga.decision.structured import invoke_structured
 
 if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
@@ -29,21 +29,27 @@ class _YesNo(BaseModel):
 class LlmFallback:
     """Asks the configured chat model one question with the same menu Jev saw."""
 
-    def __init__(self, model: BaseChatModel, usage: DecisionUsage) -> None:
+    def __init__(
+        self,
+        model: BaseChatModel,
+        usage: DecisionUsage,
+        *,
+        native_structured_output: bool = False,
+    ) -> None:
         self.model = model
         self.usage = usage
+        self.native_structured_output = native_structured_output
 
     def _invoke(self, schema: type[BaseModel], prompt: str) -> BaseModel:
-        structured = self.model.with_structured_output(schema, include_raw=True)
-        result = structured.invoke([SystemMessage(_SYSTEM), HumanMessage(prompt)])
-        raw = result.get("raw") if isinstance(result, Mapping) else None
-        usage = getattr(raw, "usage_metadata", None) or {}
-        self.usage.add_llm(usage.get("input_tokens", 0), usage.get("output_tokens", 0))
-        parsed = result.get("parsed") if isinstance(result, Mapping) else result
-        if parsed is None:
-            error = result.get("parsing_error") if isinstance(result, Mapping) else None
-            raise ValueError(f"LLM fallback returned no parsable answer: {error}")
-        return parsed
+        return invoke_structured(
+            self.model,
+            schema,
+            _SYSTEM,
+            prompt,
+            usage=self.usage,
+            phase="fallback",
+            native_structured_output=self.native_structured_output,
+        )
 
     def choose(self, state: Mapping[str, Any], question: ChoiceQuestion) -> str:
         keys = tuple(question.criteria)

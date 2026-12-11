@@ -211,7 +211,12 @@ class AgentCaseExecutor:
 
             if case.model is None:
                 raise ValueError("jev_llm_fallback cases require a model")
-            fallback = LlmFallback(self._model(case.model).model, usage)
+            handle = self._model(case.model)
+            fallback = LlmFallback(
+                handle.model,
+                usage,
+                native_structured_output=handle.capabilities.native_structured_output,
+            )
         decision = self.config.decision
         settings = ControllerSettings(
             placement=decision.placement,
@@ -347,7 +352,12 @@ class AgentCaseExecutor:
         else:
             if case.model is None:
                 raise ValueError("hybrid cases with an LLM reasoner require a model")
-            reasoner = LlmReasoner(self._model(case.model).model, usage)
+            handle = self._model(case.model)
+            reasoner = LlmReasoner(
+                handle.model,
+                usage,
+                native_structured_output=handle.capabilities.native_structured_output,
+            )
         return HybridController(
             tree,
             client,

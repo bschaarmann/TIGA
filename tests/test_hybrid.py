@@ -180,7 +180,7 @@ class _FakeModel:
     def __init__(self, factory):
         self.factory = factory
 
-    def with_structured_output(self, schema, include_raw=False):
+    def with_structured_output(self, schema, method=None, include_raw=False):
         return _FakeStructured(self.factory(schema))
 
 
