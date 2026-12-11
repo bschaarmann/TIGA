@@ -82,4 +82,5 @@ root_dir = "../outputs"
 [tracking]
 backend = "mlflow"
 experiment_name = "tiga-hybrid"
+tracking_uri = "http://127.0.0.1:5001"  # optional; else MLFLOW_TRACKING_URI or DagsHub env vars
 log_traces = true

@@ -84,9 +84,14 @@ class AgentCaseExecutor:
         self._decision_clients: dict[str, object] = {}
         self._active_workspace: Path | None = None
         if config.tracking.backend == "mlflow":
-            from tiga.tracking import enable_mlflow_tracing, ensure_mlflow_available
+            from tiga.tracking import (
+                configure_tracking_uri,
+                enable_mlflow_tracing,
+                ensure_mlflow_available,
+            )
 
             ensure_mlflow_available()
+            configure_tracking_uri(config.tracking.tracking_uri)
             if config.tracking.log_traces:
                 enable_mlflow_tracing()
 
